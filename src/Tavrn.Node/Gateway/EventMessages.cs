@@ -61,6 +61,8 @@ internal sealed class EventMessages
             Username = account.Username,
             IsNodeAdmin = account.IsNodeAdmin,
             HidesOnlineStatus = account.HidesOnlineStatus,
+            About = account.About,
+            PictureId = (ulong)account.Picture,
         };
     }
 
@@ -132,7 +134,7 @@ internal sealed class EventMessages
         foreach (AccountId account in FindRecipients(connection, stored, audience))
         {
             MemberAccess? access = _permissions.Find(connection, server.Number, account);
-            object variant = _serverEvents.ChooseVariant(stored.Kind, account, access);
+            object variant = _serverEvents.ChooseVariant(connection, stored.Kind, server.Number, account, access);
             if (!recipients.TryGetValue(variant, out List<AccountId>? sameVariant))
             {
                 if (_serverEvents.Describe(connection, stored, server, account, access) is Event change)

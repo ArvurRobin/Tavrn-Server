@@ -37,4 +37,10 @@ internal enum DeletionKind
 
     /// <summary>The item is the thumbnail of a channel. The channel can have another one by now.</summary>
     Thumbnail = 10,
+
+    /// <summary>The profile picture of an account. The account can have another one by now.</summary>
+    ProfilePicture = 11,
+
+    /// <summary>The icon of a Server, which can have another one by now.</summary>
+    ServerIcon = 12,
 }

@@ -5,4 +5,12 @@ namespace Tavrn.Node.Accounts;
 /// <param name="Username">Its current name.</param>
 /// <param name="IsNodeAdmin">Whether the account runs the Node.</param>
 /// <param name="HidesOnlineStatus">Whether it looks offline to others.</param>
-internal sealed record AccountIdentity(AccountId Id, string Username, bool IsNodeAdmin, bool HidesOnlineStatus = false);
+/// <param name="About">What the person has written into the profile.</param>
+/// <param name="Picture">The ID of the profile picture, or 0.</param>
+internal sealed record AccountIdentity(
+    AccountId Id,
+    string Username,
+    bool IsNodeAdmin,
+    bool HidesOnlineStatus = false,
+    string About = "",
+    long Picture = 0);

@@ -47,7 +47,7 @@ internal sealed class TestFiles : IAsyncDisposable
     {
         ServerRequests requests = Chat.Servers.Requests;
         Receiver = new UploadReceiver(Accounts.Database, requests, Accounts.Files, Running);
-        Downloads = new FileDownloads(requests, Accounts.Files);
+        Downloads = new FileDownloads(requests, Accounts.Database, Accounts.Files, Accounts.Clock);
         Cleaner = new FileCleaner(
             Accounts.Database,
             Accounts.Files,
@@ -233,7 +233,23 @@ internal sealed class TestFiles : IAsyncDisposable
         await Chat.DisposeAsync();
     }
 
-    private static async Task<(byte[] Content, HttpResponse Response)> LoadAsync(Func<HttpContext, Task> load)
+    /// <summary>Uploads a picture that can become the icon of the Server.</summary>
+    public async Task<ulong> UploadIconAsync(byte[] picture)
+    {
+        var start = new StartUploadRequest { IsServerIcon = true, Name = "picture", Size = (ulong)picture.Length };
+        Reply reply = await Chat.Servers.SucceedAsync(Chat.Owner, new Request { StartUpload = start });
+        await SendPartAsync(Chat.Owner, reply.CreatedId, offset: 0, picture);
+        return reply.CreatedId;
+    }
+
+    public async Task SetIconAsync(byte[] picture)
+    {
+        var set = new SetServerIconRequest { UploadId = await UploadIconAsync(picture) };
+        await Chat.Servers.SucceedAsync(Chat.Owner, new Request { SetServerIcon = set });
+    }
+
+    /// <summary>Returns what a download writes into its web answer.</summary>
+    public static async Task<(byte[] Content, HttpResponse Response)> LoadAsync(Func<HttpContext, Task> load)
     {
         var body = new MemoryStream();
         var context = new DefaultHttpContext

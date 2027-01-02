@@ -210,7 +210,7 @@ internal sealed class UploadReceiver
         ServerContext.Require(isKept, ErrorCode.NotFound);
     }
 
-    /// <summary>Messages can have any files, but an item or a thumbnail must be a picture that fits.</summary>
+    /// <summary>Messages can have any files, but everything else must be a picture that fits.</summary>
     private static bool IsAllowed(UploadRow upload, FileFacts facts)
     {
         if (upload.Channel is not null)
@@ -221,7 +221,7 @@ internal sealed class UploadReceiver
         bool hasRightType = upload.ItemKind == ItemKind.Gif
             ? facts.Type is MediaType.Gif or MediaType.WebP
             : facts.IsPicture;
-        ItemRules rules = upload.IsForThumbnail ? ItemRules.ChannelThumbnail : ItemRules.Find(upload.ItemKind)!;
+        ItemRules rules = upload.IsForItem ? ItemRules.Find(upload.ItemKind)! : ItemRules.SmallPicture;
         return hasRightType && rules.Fits(facts.Width, facts.Height);
     }
 

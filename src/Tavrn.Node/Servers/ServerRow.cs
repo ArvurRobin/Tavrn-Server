@@ -17,6 +17,8 @@ namespace Tavrn.Node.Servers;
 /// <param name="SuspensionReason">Why a Node Admin has closed it, or nothing if it is open.</param>
 /// <param name="DeletedAt">In milliseconds since 1970, UTC, or nothing if it is not deleted.</param>
 /// <param name="IsDeletedByNodeAdmin">Whether only a Node Admin can restore it.</param>
+/// <param name="Description">What it is about.</param>
+/// <param name="Icon">The ID of its picture, or 0.</param>
 internal sealed record ServerRow(
     ServerNumber Number,
     ServerId Id,
@@ -27,7 +29,9 @@ internal sealed record ServerRow(
     AccountId Owner,
     string? SuspensionReason,
     long? DeletedAt,
-    bool IsDeletedByNodeAdmin)
+    bool IsDeletedByNodeAdmin,
+    string Description,
+    long Icon)
 {
     public bool IsSuspended => SuspensionReason is not null;
 

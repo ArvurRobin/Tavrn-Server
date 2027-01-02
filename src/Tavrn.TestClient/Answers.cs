@@ -62,6 +62,19 @@ internal static class Answers
             return;
         }
 
+        string icon = loaded.Server.Server.IconId == 0 ? "" : $" (icon {loaded.Server.Server.IconId})";
+        if (loaded.Server.Server.Description + icon != "")
+        {
+            Console.WriteLine($"About: {loaded.Server.Server.Description}{icon}");
+        }
+
+        foreach (NotificationSetting setting in loaded.Server.Notifications)
+        {
+            string name = loaded.Access.Channels.FirstOrDefault(one => one.ChannelId == setting.ChannelId)?.Name
+                ?? "the Server";
+            Console.WriteLine($"Notifications of {name}: {setting.Level}{(setting.MutedUntilMs > 0 ? ", muted" : "")}");
+        }
+
         if (loaded.Rules != "")
         {
             Console.WriteLine($"Rules: {loaded.Rules}");
@@ -74,12 +87,14 @@ internal static class Answers
             string tags = channel.Tags.Count == 0
                 ? ""
                 : $" (tags {string.Join(", ", channel.Tags.Select(tag => $"{tag.Name} {tag.TagId}"))})";
-            Console.WriteLine($"  {channel.Kind} {channel.Name}: {Describe(channel.Levels)}{thumbnail}{tags}");
+            string slow = channel.SlowModeSeconds == 0 ? "" : $" (slow mode {channel.SlowModeSeconds} s)";
+            Console.WriteLine($"  {channel.Kind} {channel.Name}: {Describe(channel.Levels)}{thumbnail}{slow}{tags}");
         }
 
         foreach (Role role in loaded.Roles.Roles)
         {
-            Console.WriteLine($"  Role {FindName(role)}: {Describe(role.Levels)}");
+            string color = role.Color == 0 ? "" : $" (color {role.Color:X6})";
+            Console.WriteLine($"  Role {FindName(role)}: {Describe(role.Levels)}{color}");
         }
 
         foreach (Group group in loaded.Roles.Groups)

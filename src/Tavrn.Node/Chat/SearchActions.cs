@@ -1,5 +1,6 @@
 using System.Globalization;
 using Tavrn.Node.Servers;
+using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol.Messages;
 
 namespace Tavrn.Node.Chat;
@@ -17,13 +18,26 @@ internal static class SearchActions
             context.RequireReadable(channel);
         }
 
-        string? words = SearchWords.CreateQuery(request.Words, context.Server, channel);
-        ServerContext.Require(words is not null, ErrorCode.InvalidText);
+        bool hasFilter = request.AuthorId != 0
+            || request.SentFromMs != 0
+            || request.SentBeforeMs != 0
+            || request.HasFile;
+        string? words = null;
+        if (!hasFilter || !string.IsNullOrWhiteSpace(request.Words))
+        {
+            words = SearchWords.CreateQuery(request.Words, context.Server, channel, request.HasFile);
+            ServerContext.Require(words is not null, ErrorCode.InvalidText);
+        }
+
         var query = new SearchQuery(
-            words!,
-            ListReadable(context),
+            words,
+            channel == 0 ? ListReadable(context.Access) : $"[{channel}]",
             (long)request.AuthorId,
-            MessageActions.ReadLimit(request.BeforeMessageId));
+            request.SentFromMs == 0 ? 0 : FindFirstSince(context, request.SentFromMs),
+            Math.Min(
+                MessageActions.ReadLimit(request.BeforeMessageId),
+                request.SentBeforeMs == 0 ? long.MaxValue : FindFirstSince(context, request.SentBeforeMs)),
+            request.HasFile);
         MessagePage page = MessageReader.Search(
             context.Connection,
             context.Server,
@@ -33,12 +47,19 @@ internal static class SearchActions
         return new Reply { MessagePage = page };
     }
 
-    /// <summary>Returns a JSON list of numbers, because SQLite takes no lists as values.</summary>
-    private static string ListReadable(ServerContext context)
+    /// <summary>
+    /// Returns the channels that someone can read as a JSON list of numbers, because SQLite takes no lists as values.
+    /// </summary>
+    public static string ListReadable(MemberAccess access)
     {
-        IEnumerable<string> channels = context.Access.Profile.Channels.ToArray()
-            .Where(context.Access.CanRead)
+        IEnumerable<string> channels = access.Profile.Channels.ToArray()
+            .Where(access.CanRead)
             .Select(channel => channel.ToString(CultureInfo.InvariantCulture));
         return $"[{string.Join(',', channels)}]";
+    }
+
+    private static long FindFirstSince(ServerContext context, ulong time)
+    {
+        return MessageStore.FindFirstSince(context.Connection, (long)Math.Min(time, long.MaxValue));
     }
 }

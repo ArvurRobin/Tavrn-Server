@@ -1,3 +1,4 @@
+using System.Globalization;
 using Google.Protobuf;
 using Tavrn.Client;
 using Tavrn.Protocol.Messages;
@@ -22,19 +23,26 @@ internal sealed class ServerCommands
         set <setting> <number>       Changes a setting.
         open, invite-only, apply     Chooses how people get in.
         rules <text>                 Changes the rules.
+        describe <text>              Changes what strangers read about the Server.
         invite <hours>               Creates an invitation.
         applications                 Lists who wants to join.
         accept <user>, refuse <user>
 
         channel <name>, voice <name>, forum <name>, delete-channel <name>
+        category <name>, delete-category <name>
+        move <channel> [category]    Puts a channel into a category, or out of it.
+        slow <channel> <seconds>     Lets members wait between two messages.
         tags <forum> <tag> <tag>     Sets what posts can be marked with. Tags that are missing are removed.
         role <name> <levels>         Creates a role, for example: role helper Messages=2 Channels=1
         group <name> <levels>        Creates a group.
+        color <role> <color>         The color is written like FF8800. 0 is the normal one.
         delete-role <name>, delete-group <name>
         give <user> <role>
         add <user> <group>, take <user> <group>
         rule <channel> role|group|user <name> <levels>
                                      Sets what counts only in this channel. Without levels, the rule is removed.
+        category-rule <category> role|group|user <name> <levels>
+                                     The same for all channels of a category.
 
         time-out <user> <seconds> <reason>
         remove <user> <reason>, ban <user> <reason>, unban <user>
@@ -141,6 +149,8 @@ internal sealed class ServerCommands
                 await ChangeServerAsync(server => server.JoinMode = ParseJoinMode(words[0]), stop),
             ["rules", .. string[] text] =>
                 await ChangeServerAsync(server => server.Rules = string.Join(' ', text), stop),
+            ["describe", .. string[] text] =>
+                await ChangeServerAsync(server => server.Description = string.Join(' ', text), stop),
             ["leave"] or ["leave", "nothing"] => new Request
             {
                 LeaveServer = new LeaveServerRequest { DeletesMessages = words.Length > 1 },
@@ -160,6 +170,17 @@ internal sealed class ServerCommands
             {
                 DeleteChannel = new DeleteChannelRequest { ChannelId = await FindChannelAsync(name, stop) },
             },
+            ["category", string name] =>
+                new Request { CreateCategory = new CreateCategoryRequest { Name = name } },
+            ["delete-category", string name] => new Request
+            {
+                DeleteCategory = new DeleteCategoryRequest { CategoryId = await FindCategoryAsync(name, stop) },
+            },
+            ["move", string name, .. string[] category] when category.Length <= 1 =>
+                await MoveChannelAsync(name, category.FirstOrDefault(), stop),
+            ["slow", string name, string seconds] =>
+                await ChangeChannelAsync(name, change => change.SlowModeSeconds = ParseNumber(seconds), stop),
+            ["color", string role, string color] => await SetColorAsync(role, color, stop),
             ["role", string name, .. string[] levels] =>
                 new Request { CreateRole = new CreateRoleRequest { Name = name, Levels = { ParseLevels(levels) } } },
             ["group", string name, .. string[] levels] =>
@@ -170,6 +191,8 @@ internal sealed class ServerCommands
                 new Request { DeleteGroup = new DeleteGroupRequest { GroupId = await FindGroupAsync(name, stop) } },
             ["rule", string channel, string kind, string name, .. string[] levels] =>
                 await SetRuleAsync(channel, kind, name, ParseLevels(levels), stop),
+            ["category-rule", string category, string kind, string name, .. string[] levels] =>
+                await SetCategoryRuleAsync(category, kind, name, ParseLevels(levels), stop),
 
             [string command, string user, .. string[] rest] =>
                 await CreateMemberRequestAsync(command, user, rest, stop),
@@ -297,6 +320,7 @@ internal sealed class ServerCommands
             IsListed = loaded.Server.Server.IsListed,
             JoinMode = loaded.Server.Server.JoinMode,
             Rules = loaded.Rules,
+            Description = loaded.Server.Server.Description,
         };
         change(request);
         return new Request { ChangeServer = request };
@@ -322,6 +346,35 @@ internal sealed class ServerCommands
         List<PermissionLevel> levels,
         CancellationToken stop)
     {
+        var request = new SetChannelRuleRequest
+        {
+            ChannelId = await FindChannelAsync(channel, stop),
+            Rule = await CreateRuleAsync(kind, name, levels, stop),
+        };
+        return new Request { SetChannelRule = request };
+    }
+
+    private async Task<Request> SetCategoryRuleAsync(
+        string category,
+        string kind,
+        string name,
+        List<PermissionLevel> levels,
+        CancellationToken stop)
+    {
+        var request = new SetCategoryRuleRequest
+        {
+            CategoryId = await FindCategoryAsync(category, stop),
+            Rule = await CreateRuleAsync(kind, name, levels, stop),
+        };
+        return new Request { SetCategoryRule = request };
+    }
+
+    private async Task<ChannelRule> CreateRuleAsync(
+        string kind,
+        string name,
+        List<PermissionLevel> levels,
+        CancellationToken stop)
+    {
         var rule = new ChannelRule { Levels = { levels } };
         switch (kind)
         {
@@ -338,8 +391,64 @@ internal sealed class ServerCommands
                 break;
         }
 
-        var request = new SetChannelRuleRequest { ChannelId = await FindChannelAsync(channel, stop), Rule = rule };
-        return new Request { SetChannelRule = request };
+        return rule;
+    }
+
+    private async Task<Request> MoveChannelAsync(string channel, string? category, CancellationToken stop)
+    {
+        ulong target = category is null ? 0 : await FindCategoryAsync(category, stop);
+        return await ChangeChannelAsync(channel, change => change.CategoryId = target, stop);
+    }
+
+    /// <summary>A change contains everything about the channel, so the rest has to stay as it is.</summary>
+    private async Task<Request> ChangeChannelAsync(
+        string name,
+        Action<ChangeChannelRequest> change,
+        CancellationToken stop)
+    {
+        LoadedServer loaded = await LoadAsync(stop);
+        Channel channel = Found(loaded.Access?.Channels.FirstOrDefault(one => IsSame(one.Name, name)), name);
+        int position = loaded.Access!.Channels
+            .Where(one => one.CategoryId == channel.CategoryId)
+            .TakeWhile(one => one != channel)
+            .Count();
+        var request = new ChangeChannelRequest
+        {
+            ChannelId = channel.ChannelId,
+            Name = channel.Name,
+            Topic = channel.Topic,
+            CategoryId = channel.CategoryId,
+            Position = (uint)position,
+            SlowModeSeconds = channel.SlowModeSeconds,
+        };
+        change(request);
+        return new Request { ChangeChannel = request };
+    }
+
+    private async Task<Request> SetColorAsync(string name, string color, CancellationToken stop)
+    {
+        LoadedServer loaded = await LoadAsync(stop);
+        List<Role> roles = [.. loaded.Roles.Roles];
+        Role role = Found(roles.Find(one => IsSame(Answers.FindName(one), name)), name);
+
+        // The list begins with the highest role and ends with the User role, which has the lowest place.
+        var request = new ChangeRoleRequest
+        {
+            RoleId = role.RoleId,
+            Name = role.Name,
+            Levels = { role.Levels },
+            Rank = (uint)(roles.Count - 1 - roles.IndexOf(role)),
+            Color = uint.TryParse(color, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint parsed)
+                ? parsed
+                : throw new UnknownNameException($"\"{color}\" is no color. Type for example FF8800."),
+        };
+        return new Request { ChangeRole = request };
+    }
+
+    private async Task<ulong> FindCategoryAsync(string name, CancellationToken stop)
+    {
+        LoadedServer loaded = await LoadAsync(stop);
+        return Found(loaded.Access?.Categories.FirstOrDefault(one => IsSame(one.Name, name)), name).CategoryId;
     }
 
     /// <summary>Finds a channel of the chosen Server.</summary>
@@ -377,7 +486,9 @@ internal sealed class ServerCommands
         return Found(loaded.Roles?.Groups.FirstOrDefault(one => IsSame(one.Name, name)), name).GroupId;
     }
 
-    private async Task<ulong> FindMemberAsync(string name, CancellationToken stop)
+    /// <summary>Finds a member of the chosen Server.</summary>
+    /// <exception cref="UnknownNameException">There is none with this name.</exception>
+    public async Task<ulong> FindMemberAsync(string name, CancellationToken stop)
     {
         MemberList list = await ListMembersAsync(stop);
         return Found(list.Members.FirstOrDefault(one => IsSame(one.Username, name)), name).AccountId;

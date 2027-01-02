@@ -4,6 +4,8 @@ using Tavrn.Node.ActionLogs;
 using Tavrn.Node.Chat;
 using Tavrn.Node.Exports;
 using Tavrn.Node.Files;
+using Tavrn.Node.Personal;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Reports;
 using Tavrn.Node.Repositories;
 using Tavrn.Node.Servers;
@@ -46,8 +48,17 @@ public sealed partial class ServerSqlTests : IAsyncLifetime
         "PublicReportStore.FindForNodeSql",
         "PublicReportStore.RemoveForNodeSql",
 
-        // The counter of all messages.
+        // The counter of all messages, and the time at which each of its numbers was given out.
         "MessageStore.ReadNewestSql",
+        "MessageStore.FindNextTimeSql",
+
+        // The limit counts what one account has saved everywhere.
+        "SavedStore.CountSql",
+
+        // The Node looks for what is due, and acts for its author afterwards like for everyone who asks.
+        "ScheduledStore.FindDueSql",
+        "ScheduledStore.SetErrorSql",
+        "ScheduledStore.PostponeSql",
 
         // The disk and its clean-up belong to the whole Node.
         "UploadStore.IsWaitingSql",
@@ -78,6 +89,8 @@ public sealed partial class ServerSqlTests : IAsyncLifetime
                     || name == typeof(ReportStore).Namespace
                     || name == typeof(UploadStore).Namespace
                     || name == typeof(ItemStore).Namespace
+                    || name == typeof(SavedStore).Namespace
+                    || name == typeof(ProfileStore).Namespace
                     || name == typeof(AccountSections).Namespace));
         foreach (Type type in types)
         {
@@ -150,13 +163,35 @@ public sealed partial class ServerSqlTests : IAsyncLifetime
         // Adding single rows and reading counters needs no table to be searched. Results of a part of the query were
         // found with an index before, and the search itself is one.
         Assert.DoesNotMatch(TableScan(), plan);
+
+        // These contain all messages of a Server, or all with files. SQLite takes them to be short, and would prefer
+        // them even to the index of the words. Exports and the removal of a Server do need all of them.
+        if (name.StartsWith("MessageReader.", StringComparison.Ordinal)
+            && !name.StartsWith("MessageReader.Browse", StringComparison.Ordinal))
+        {
+            Assert.DoesNotContain("messages_by_server", plan, StringComparison.Ordinal);
+            Assert.DoesNotContain("messages_with_files", plan, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("SearchSql")]
+    [InlineData("SearchTitlesSql")]
+    public async Task Search_BeginsWithTheWords(string name)
+    {
+        string sql = (string)EveryQuery().Single(one => one.Data.Item1 == "MessageReader." + name).Data.Item2;
+
+        string plan = await _test.ExplainAsync(sql, TestEnd);
+
+        Assert.Matches("^SCAN (message|title)_search VIRTUAL TABLE", plan);
     }
 
     [GeneratedRegex(
         @"\b(roles|groups|role_levels|group_levels|server_members|group_members|categories|channels|channel_levels"
             + @"|server_invites|server_applications|server_bans|server_time_outs|server_limits|server_settings"
             + @"|messages|threads|reactions|mentions|polls|poll_options|poll_votes|read_markers|reports"
-            + @"|uploads|attachments|repository_items|foreign_items|forum_tags|post_tags|channel_thumbnails)\b")]
+            + @"|uploads|attachments|repository_items|foreign_items|forum_tags|post_tags|channel_thumbnails"
+            + @"|category_levels|notification_settings|saved_messages|scheduled_messages|forwards|server_icons)\b")]
     private static partial Regex TablesOfServers();
 
     // The last two indexes only contain the few rows that the query needs.

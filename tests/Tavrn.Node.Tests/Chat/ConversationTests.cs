@@ -20,6 +20,14 @@ public sealed class ConversationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MentionInsideCode_ReachesNobody()
+    {
+        await _test.SendAsync(_test.Anna, $"Write `<@{_test.Ben.Value}>` or\n```\n<@everyone>\n```");
+
+        Assert.Equal(0, await _test.CountAsync("mentions"));
+    }
+
+    [Fact]
     public async Task Reactions_AreCountedOncePerPersonAndEmoji()
     {
         ulong message = await _test.SendAsync(_test.Anna, "I have a cat");

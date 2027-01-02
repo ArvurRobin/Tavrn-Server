@@ -38,7 +38,8 @@ internal static class ThreadStore
                 WHERE post_tags.server_number = threads.server_number AND post_tags.thread_id = threads.thread_id),
             is_pinned, closed_by, source_message_id,
             (SELECT messages.channel_id FROM messages
-                WHERE messages.message_id = source_message_id AND messages.server_number = threads.server_number)
+                WHERE messages.message_id = source_message_id AND messages.server_number = threads.server_number),
+            reply_count
         FROM threads JOIN accounts ON account_id = created_by
         WHERE server_number = $server
         """;
@@ -140,6 +141,7 @@ internal static class ThreadStore
             TagIds = { tags.Select(tag => ulong.Parse(tag, CultureInfo.InvariantCulture)) },
             IsPinned = row.GetBoolean(7),
             ClosedBy = (ClosedBy)row.GetInt64(8),
+            ReplyCount = (uint)row.GetInt64(11),
         };
         if (row.GetInt64OrNull(10) is long sourceChannel)
         {

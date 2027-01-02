@@ -2,6 +2,8 @@ using System.Collections.Frozen;
 using Tavrn.Node.Chat;
 using Tavrn.Node.Events;
 using Tavrn.Node.Files;
+using Tavrn.Node.Personal;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Reports;
 using Tavrn.Node.Repositories;
 using Tavrn.Protocol;
@@ -23,6 +25,7 @@ internal static class ServerRoutes
         CreateMessageRoutes(),
         CreateThreadRoutes(),
         CreateStatusRoutes(),
+        CreatePersonalRoutes(),
         CreateReportRoutes(),
         CreateFileRoutes(),
     }
@@ -55,6 +58,8 @@ internal static class ServerRoutes
 
             [Content.ChangeServer] =
                 ServerRoute.Change((context, request) => ServerActions.Change(context, request.ChangeServer)),
+            [Content.SetServerIcon] =
+                ServerRoute.Change((context, request) => ServerActions.SetIcon(context, request.SetServerIcon)),
             [Content.HandOverServer] =
                 ServerRoute.Change((context, request) => ServerActions.HandOver(context, request.HandOverServer)),
             [Content.ReadSettings] = ServerRoute.Read((context, _) => ServerActions.ReadSettings(context)),
@@ -96,9 +101,13 @@ internal static class ServerRoutes
             [Content.DeleteCategory] =
                 ServerRoute.Change((context, request) => CategoryActions.Delete(context, request.DeleteCategory)),
             [Content.ListChannelRules] =
-                ServerRoute.Read((context, request) => ChannelRuleActions.List(context, request.ListChannelRules)),
+                ServerRoute.Read((context, request) => RuleActions.List(context, request.ListChannelRules)),
             [Content.SetChannelRule] =
-                ServerRoute.Change((context, request) => ChannelRuleActions.Set(context, request.SetChannelRule)),
+                ServerRoute.Change((context, request) => RuleActions.Set(context, request.SetChannelRule)),
+            [Content.ListCategoryRules] =
+                ServerRoute.Read((context, request) => RuleActions.List(context, request.ListCategoryRules)),
+            [Content.SetCategoryRule] =
+                ServerRoute.Change((context, request) => RuleActions.Set(context, request.SetCategoryRule)),
             [Content.SetChannelThumbnail] =
                 ServerRoute.Change(
                     (context, request) => ChannelActions.SetThumbnail(context, request.SetChannelThumbnail)),
@@ -132,6 +141,8 @@ internal static class ServerRoutes
         {
             [Content.ListMembers] =
                 ServerRoute.Read((context, request) => MemberActions.List(context, request.ListMembers)),
+            [Content.LoadProfile] =
+                ServerRoute.Read((context, request) => ProfileActions.Load(context, request.LoadProfile)),
             [Content.SetMemberRole] =
                 ServerRoute.Change((context, request) => MemberActions.SetRole(context, request.SetMemberRole)),
             [Content.SetGroupMember] =
@@ -174,6 +185,8 @@ internal static class ServerRoutes
                 ServerRoute.Change((context, request) => PollActions.Close(context, request.ClosePoll)),
             [Content.ListVoters] =
                 ServerRoute.Read((context, request) => PollActions.ListVoters(context, request.ListVoters)),
+            [Content.ForwardMessage] =
+                ServerRoute.Change((context, request) => ForwardActions.Forward(context, request.ForwardMessage)),
         };
     }
 
@@ -206,6 +219,24 @@ internal static class ServerRoutes
             [Content.MarkRead] =
                 ServerRoute.Repeatable((context, request) => ReadMarkerActions.MarkRead(context, request.MarkRead)),
             [Content.LoadUnread] = ServerRoute.Read((context, _) => ReadMarkerActions.LoadUnread(context)),
+        };
+    }
+
+    private static Dictionary<Content, ServerRoute> CreatePersonalRoutes()
+    {
+        return new Dictionary<Content, ServerRoute>
+        {
+            [Content.SetNotifications] =
+                ServerRoute.Repeatable(
+                    (context, request) => NotificationActions.Set(context, request.SetNotifications)),
+            [Content.SaveMessage] =
+                ServerRoute.Repeatable((context, request) => SavedActions.Save(context, request.SaveMessage)),
+            [Content.ScheduleMessage] =
+                ServerRoute.Change((context, request) => ScheduleActions.Add(context, request.ScheduleMessage)),
+            [Content.ListScheduledMessages] = ServerRoute.Read((context, _) => ScheduleActions.List(context)),
+            [Content.CancelScheduledMessage] =
+                ServerRoute.Change(
+                    (context, request) => ScheduleActions.Cancel(context, request.CancelScheduledMessage)),
         };
     }
 

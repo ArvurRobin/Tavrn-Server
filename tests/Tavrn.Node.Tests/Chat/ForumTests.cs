@@ -31,6 +31,20 @@ public sealed class ForumTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Replies_AreCountedWithoutTheFirstAndTheDeletedOnes()
+    {
+        ulong post = await _test.PostAsync(Anna, "Sound");
+        Assert.Equal(0u, (await _test.FindAsync(post)).ReplyCount);
+
+        await _test.AnswerAsync(Ben, post, "Is it plugged in?");
+        ulong second = await _test.AnswerAsync(Anna, post, "No");
+        Assert.Equal(2u, (await _test.FindAsync(post)).ReplyCount);
+
+        await _test.Chat.DeleteAsync(Anna, second);
+        Assert.Equal(1u, (await _test.FindAsync(post)).ReplyCount);
+    }
+
+    [Fact]
     public async Task Post_IsAThreadWithItsFirstMessage()
     {
         ulong id = await _test.PostAsync(Anna, "Sound", _test.Linux);

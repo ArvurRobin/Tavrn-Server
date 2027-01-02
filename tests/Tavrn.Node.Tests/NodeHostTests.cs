@@ -34,7 +34,7 @@ public sealed class NodeHostTests : IDisposable
         Assert.Equal(ExitCode.Success, exitCode);
         Assert.Contains("INFO NodeStarting Starting version 0.1.0", started, StringComparison.Ordinal);
         Assert.Contains(
-            "INFO DatabaseOpened Database is open at schema version 19.",
+            "INFO DatabaseOpened Database is open at schema version 20.",
             started,
             StringComparison.Ordinal);
         Assert.EndsWith("INFO NodeStopped Stopped.", log.TrimEnd(), StringComparison.Ordinal);

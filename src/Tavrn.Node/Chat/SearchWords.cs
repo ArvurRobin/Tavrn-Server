@@ -16,7 +16,8 @@ internal static class SearchWords
     /// <param name="entered">What the person is looking for.</param>
     /// <param name="server">The only Server whose messages can be found.</param>
     /// <param name="channel">The only channel, or 0 for all.</param>
-    public static string? CreateQuery(string entered, ServerNumber server, long channel)
+    /// <param name="hasFile">Only messages with files. Titles have none, so nothing of them is found.</param>
+    public static string? CreateQuery(string entered, ServerNumber server, long channel, bool hasFile)
     {
         if (entered.Length > LongestEntry)
         {
@@ -39,6 +40,11 @@ internal static class SearchWords
         if (channel != 0)
         {
             place += string.Create(CultureInfo.InvariantCulture, $" AND \"c{channel}\"");
+        }
+
+        if (hasFile)
+        {
+            place += " AND \"file\"";
         }
 
         return $"place : ({place}) AND text : ({string.Join(" AND ", words)})";

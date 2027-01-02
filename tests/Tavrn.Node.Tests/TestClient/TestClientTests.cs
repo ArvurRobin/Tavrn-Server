@@ -164,6 +164,80 @@ public sealed class TestClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Person_ShapesTheProfileAndTheServer()
+    {
+        string picture = _temporary.File("picture.png");
+        await File.WriteAllBytesAsync(picture, Pictures.Png(), TestEnd);
+        using ConsoleProgram client = Start();
+        await client.TypeAsync("yes", "Robin", RunningNode.Password, _backupCodes[0]);
+        await client.WaitForAsync("Connected to");
+
+        await client.TypeAsync(
+            "about I like pizza.",
+            $"picture {picture}",
+            "profile Robin",
+            $"icon {picture}",
+            "describe For everyone.",
+            "rules Be kind.",
+            "category staff",
+            "category-rule staff role user Messages=0",
+            "move general staff",
+            "slow general 30",
+            "role helper",
+            "color helper FF8800",
+            "mute general",
+            "notify server mentions",
+            "show");
+
+        await client.WaitForAsync("): I like pizza.");
+        await client.WaitForAsync("About: For everyone. (icon ");
+        await client.WaitForAsync("(slow mode 30 s)");
+        await client.WaitForAsync("(color FF8800)");
+        await client.WaitForAsync("Notifications of general: Unspecified, muted");
+        await client.WaitForAsync("Notifications of the Server: Mentions");
+
+        string saved = _temporary.File("saved.png");
+        string savedIcon = _temporary.File("icon.png");
+        string pictureId = Regex.Match(client.Output, @"\(picture (\d+)\)").Groups[1].Value;
+        string iconId = Regex.Match(client.Output, @"\(icon (\d+)\)").Groups[1].Value;
+        await client.TypeAsync($"save-picture {pictureId} {saved}", $"save-icon {iconId} {savedIcon}");
+        await client.WaitForAsync($"Saved as {savedIcon}.");
+        await client.TypeAsync("picture", "profile Robin");
+        await client.WaitForAsync("Robin: I like pizza.");
+        Assert.Equal(Pictures.Png(), await File.ReadAllBytesAsync(saved, TestEnd));
+        Assert.Equal(Pictures.Png(), await File.ReadAllBytesAsync(savedIcon, TestEnd));
+        Assert.False(client.Output.Contains("Refused", StringComparison.Ordinal), client.Output);
+    }
+
+    [Fact]
+    public async Task Person_ForwardsSavesAndSchedulesMessages()
+    {
+        using ConsoleProgram client = Start();
+        await client.TypeAsync("yes", "Robin", RunningNode.Password, _backupCodes[0]);
+        await client.WaitForAsync("Connected to");
+        await client.TypeAsync("channel news", "go general", "say Pizza today", "read");
+        await client.WaitForAsync("Robin: Pizza today");
+        string message = Regex.Match(client.Output, @"#(\d+) .*Robin: Pizza today").Groups[1].Value;
+
+        await client.TypeAsync(
+            $"save-message {message}",
+            "saved",
+            $"forward {message} news",
+            "mentions",
+            "later 10 See you",
+            "scheduled",
+            "go news",
+            "read",
+            "find-files",
+            "find-since 1 pizza");
+
+        await client.WaitForAsync("Robin (forwarded): Pizza today");
+        await client.WaitForAsync(": See you");
+        await client.WaitForAsync("Nothing.");
+        Assert.False(client.Output.Contains("Refused", StringComparison.Ordinal), client.Output);
+    }
+
+    [Fact]
     public async Task Person_WhoDoesNotConfirmTheKey_IsNotAskedForThePassword()
     {
         using ConsoleProgram client = Start();

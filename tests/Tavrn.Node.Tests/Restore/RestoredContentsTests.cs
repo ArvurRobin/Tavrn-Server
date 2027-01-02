@@ -1,6 +1,8 @@
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Backups;
+using Tavrn.Node.Chat;
 using Tavrn.Node.Files;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Tests.Backups;
 using Tavrn.Node.Tests.Files;
 using Tavrn.Protocol.Messages;
@@ -125,6 +127,37 @@ public sealed class RestoredContentsTests : IAsyncLifetime
         Assert.Equal((long)kept, _other.Read("SELECT group_concat(thumbnail_id) + 0 FROM channel_thumbnails"));
         Assert.Equal((long)stays, _other.Read("SELECT group_concat(thread_id) + 0 FROM threads"));
         Assert.Equal((long)stays, _other.Read("SELECT group_concat(thread_id) + 0 FROM post_tags"));
+    }
+
+    [Fact]
+    public async Task Restore_BringsNoOldPicturesBackAndSendsNothingByItself()
+    {
+        using var pictures = new MemoryStream(Pictures.Png(last: 1));
+        var profiles = new ProfilePictures(
+            _test.Accounts.Database,
+            _test.Accounts.Files,
+            _files.Running,
+            new MessageLimits(_test.Accounts.Clock));
+        await profiles.SetAsync(Anna, pictures, TestEnd);
+        await _files.SetIconAsync(Pictures.Png(last: 2));
+        var later = new ScheduleMessageRequest
+        {
+            Message = new SendMessageRequest { ChannelId = _test.Chat.Channel, Text = "later" },
+            SendAtMs = (ulong)_test.Accounts.Clock.Now.AddHours(1).ToUnixTimeMilliseconds(),
+        };
+        await _test.Chat.Servers.SucceedAsync(Anna, new Request { ScheduleMessage = later });
+        string backup = await _test.CreateAsync();
+        await profiles.RemoveAsync(Anna, TestEnd);
+        await _test.Chat.Servers.SucceedAsync(
+            _test.Chat.Owner,
+            new Request { SetServerIcon = new SetServerIconRequest() });
+        await _test.Backups.SaveDeletionsAsync(TestEnd);
+
+        await RestoreAsync(backup);
+
+        Assert.Equal(0L, _other.Read("SELECT COUNT(*) FROM profile_pictures"));
+        Assert.Equal(0L, _other.Read("SELECT COUNT(*) FROM server_icons"));
+        Assert.Equal(1L, _other.Read("SELECT SUM(is_held) FROM scheduled_messages"));
     }
 
     private async Task<ulong> PostAsync(ulong forum, ulong[] tags)

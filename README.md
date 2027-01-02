@@ -10,9 +10,10 @@ create accounts, log in with a second factor, manage their account and delete it
 browser, where they can also suspend an account, reset a lost login or restore a deleted account. With a mail server,
 the Node sends invitations and reset links by email. People can create Servers, join them and arrange their channels,
 roles and permissions. They can chat there with replies, reactions, mentions, pinned messages, files, stickers, polls and
-search, write posts with tags in forums, also from a message in another channel, and report messages to the moderators. The Node backs itself up every
-night, can be restored or moved to another machine, and can update itself once there are signed releases. For now,
-chatting only works with a small test client. There are no apps, voice chats or direct messages yet.
+search, write posts with tags in forums, also from a message in another channel, and report messages to the moderators.
+They can also have a profile, save, forward and schedule messages, and choose what they want to be notified about. The
+Node backs itself up every night, can be restored or moved to another machine, and can update itself once there are
+signed releases. For now, chatting only works with a small test client. There are no apps, voice chats or direct messages yet.
 
 ## Build
 

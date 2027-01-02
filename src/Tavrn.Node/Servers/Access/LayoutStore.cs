@@ -17,7 +17,9 @@ internal static class LayoutStore
 
     private const string ReadRolesSql = "SELECT role_id, kind, rank FROM roles WHERE server_number = $server";
     private const string ReadGroupsSql = "SELECT group_id FROM groups WHERE server_number = $server";
-    private const string ReadChannelsSql = "SELECT channel_id, kind FROM channels WHERE server_number = $server";
+    private const string ReadChannelsSql = """
+        SELECT channel_id, kind, COALESCE(category_id, 0) FROM channels WHERE server_number = $server
+        """;
 
     private const string ReadRoleLevelsSql = """
         SELECT role_id, permission, level FROM role_levels WHERE server_number = $server
@@ -27,8 +29,10 @@ internal static class LayoutStore
         SELECT group_id, permission, level FROM group_levels WHERE server_number = $server
         """;
 
-    private const string ReadChannelLevelsSql = """
+    private const string ReadRulesSql = """
         SELECT channel_id, target_kind, target_id, permission, level FROM channel_levels WHERE server_number = $server
+        UNION ALL
+        SELECT category_id, target_kind, target_id, permission, level FROM category_levels WHERE server_number = $server
         """;
 
     private const string FindMemberSql = """
@@ -120,22 +124,22 @@ internal static class LayoutStore
         return groups;
     }
 
-    private static SortedList<long, ChannelKind> ReadChannels(SqliteConnection connection, ServerNumber server)
+    private static SortedList<long, ChannelLayout> ReadChannels(SqliteConnection connection, ServerNumber server)
     {
-        var channels = new SortedList<long, ChannelKind>();
+        var channels = new SortedList<long, ChannelLayout>();
         connection.ReadAll(
             ReadChannelsSql,
-            row => channels[row.GetInt64(0)] = (ChannelKind)row.GetInt64(1),
+            row => channels[row.GetInt64(0)] = new ChannelLayout((ChannelKind)row.GetInt64(1), row.GetInt64(2)),
             ("$server", server.Value));
         return channels;
     }
 
-    private static Dictionary<(long Channel, RuleTarget Target), byte[]> ReadRules(
+    private static Dictionary<(long Place, RuleTarget Target), byte[]> ReadRules(
         SqliteConnection connection,
         ServerNumber server)
     {
-        var rules = new Dictionary<(long Channel, RuleTarget Target), byte[]>();
-        connection.ReadAll(ReadChannelLevelsSql, AddLevel, ("$server", server.Value));
+        var rules = new Dictionary<(long Place, RuleTarget Target), byte[]>();
+        connection.ReadAll(ReadRulesSql, AddLevel, ("$server", server.Value));
         return rules;
 
         bool AddLevel(SqliteRow row)

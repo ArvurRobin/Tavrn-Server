@@ -9,6 +9,8 @@ using Tavrn.Node.Identity;
 using Tavrn.Node.Legal;
 using Tavrn.Node.Login;
 using Tavrn.Node.Mail;
+using Tavrn.Node.Personal;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Reports;
 using Tavrn.Node.Reset;
 using Tavrn.Node.Servers;
@@ -58,13 +60,16 @@ internal static class NodeServices
     {
         services.AddSingleton<Permissions>();
         services.AddSingleton<MessageLimits>();
+        services.AddSingleton<SlowMode>();
         services.AddSingleton<ServerServices>();
         services.AddSingleton<ServerRequests>();
         services.AddHostedService<MessageRemover>();
+        services.AddHostedService<ScheduledSender>();
         services.AddSingleton<ContentFolder>();
         services.AddSingleton<RunningUploads>();
         services.AddSingleton<UploadReceiver>();
         services.AddSingleton<FileDownloads>();
+        services.AddSingleton<ProfilePictures>();
         services.AddHostedService<FileCleaner>();
         services.AddSingleton<PublicReports>();
     }

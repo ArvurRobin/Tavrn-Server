@@ -30,6 +30,10 @@ internal static class UploadStore
 
     private const string RemoveSql = "DELETE FROM uploads WHERE upload_id = $upload AND server_number = $server";
 
+    private const string KeepSql = """
+        UPDATE uploads SET started_at = $time WHERE upload_id = $upload AND server_number = $server
+        """;
+
     private const string IsWaitingSql = """
         SELECT EXISTS (SELECT 1 FROM uploads WHERE upload_id = $upload AND file_number IS NULL)
         """;
@@ -96,6 +100,12 @@ internal static class UploadStore
             ("$type", (long)facts.Type),
             ("$width", facts.Width),
             ("$height", facts.Height)) == 1;
+    }
+
+    /// <summary>Lets the time of an upload begin later, because it is needed then.</summary>
+    public static void Keep(SqliteConnection connection, ServerNumber server, long upload, long time)
+    {
+        connection.Run(KeepSql, ("$upload", upload), ("$server", server.Value), ("$time", time));
     }
 
     public static void Remove(SqliteConnection connection, ServerNumber server, long upload)

@@ -197,21 +197,20 @@ internal sealed class TestServers : IAsyncDisposable
     /// <param name="server">Where, or the Tavern if it is empty.</param>
     public async Task<ulong> AddUploadAsync(AccountId author, ItemKind kind, ByteString? server = null)
     {
-        var start = new StartUploadRequest { ItemKind = kind, Name = "picture.png", Size = 100 };
-        var request = new Request { ServerId = server ?? Tavern, StartUpload = start };
-        ulong upload = (await SucceedAsync(author, request)).CreatedId;
-        await Accounts.FinishUploadAsync(request.ServerId, upload, TestEnd);
-        return upload;
+        return await UploadAsync(author, new StartUploadRequest { ItemKind = kind }, server);
     }
 
     /// <summary>The same for the thumbnail of a channel.</summary>
     public async Task<ulong> AddThumbnailUploadAsync(AccountId author, ByteString? server = null)
     {
-        var start = new StartUploadRequest { IsChannelThumbnail = true, Name = "picture.png", Size = 100 };
-        var request = new Request { ServerId = server ?? Tavern, StartUpload = start };
-        ulong upload = (await SucceedAsync(author, request)).CreatedId;
-        await Accounts.FinishUploadAsync(request.ServerId, upload, TestEnd);
-        return upload;
+        var start = new StartUploadRequest { IsChannelThumbnail = true };
+        return await UploadAsync(author, start, server);
+    }
+
+    /// <summary>The same for the icon of the Server.</summary>
+    public async Task<ulong> AddIconUploadAsync(AccountId author, ByteString? server = null)
+    {
+        return await UploadAsync(author, new StartUploadRequest { IsServerIcon = true }, server);
     }
 
     /// <summary>Adds a sticker, GIF or emoji without a file behind it.</summary>
@@ -251,5 +250,15 @@ internal sealed class TestServers : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Accounts.DisposeAsync();
+    }
+
+    private async Task<ulong> UploadAsync(AccountId author, StartUploadRequest start, ByteString? server)
+    {
+        start.Name = "picture.png";
+        start.Size = 100;
+        var request = new Request { ServerId = server ?? Tavern, StartUpload = start };
+        ulong upload = (await SucceedAsync(author, request)).CreatedId;
+        await Accounts.FinishUploadAsync(request.ServerId, upload, TestEnd);
+        return upload;
     }
 }

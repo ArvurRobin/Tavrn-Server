@@ -31,7 +31,8 @@ internal static class UploadActions
         CheckSpace(context, size);
         long id = RandomId.Create();
         long? channel = request.ChannelId == 0 ? null : (long)request.ChannelId;
-        var upload = new NewUpload(context.Account, channel, request.ItemKind, name!, size);
+        ItemKind kind = request.IsServerIcon ? UploadPurpose.Icon : request.ItemKind;
+        var upload = new NewUpload(context.Account, channel, kind, name!, size);
         UploadStore.Add(context.Connection, context.Server, id, upload, context.Now);
         return new Reply { CreatedId = (ulong)id };
     }
@@ -77,17 +78,40 @@ internal static class UploadActions
         return uploads;
     }
 
+    /// <summary>
+    /// Checks whether copies of files fit into a channel. They need no space on the disk, but count for the Server,
+    /// because they stay there when the originals are deleted.
+    /// </summary>
+    public static void CheckCopies(ServerContext context, long channel, List<Attachment> files)
+    {
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        context.RequireInChannel(channel, Permission.Files, PermissionLevels.FilesSend);
+        long largest = ReadLimit(context, ServerSetting.FileMegabytes);
+        ServerContext.Require(files.TrueForAll(file => file.Size <= (ulong)largest), ErrorCode.FileTooLarge);
+        CheckStorage(context, files.Sum(file => (long)file.Size));
+    }
+
     /// <returns>How large the file may be, in bytes.</returns>
     private static long CheckPurpose(ServerContext context, StartUploadRequest request)
     {
         bool isForItem = request.ItemKind != ItemKind.Unspecified;
         bool isForMessage = request.ChannelId != 0;
-        int purposes = (isForItem ? 1 : 0) + (isForMessage ? 1 : 0) + (request.IsChannelThumbnail ? 1 : 0);
-        ServerContext.Require(purposes == 1, ErrorCode.InvalidRequest);
+        bool[] purposes = [isForItem, isForMessage, request.IsChannelThumbnail, request.IsServerIcon];
+        ServerContext.Require(purposes.Count(isChosen => isChosen) == 1, ErrorCode.InvalidRequest);
         if (request.IsChannelThumbnail)
         {
             context.Require(Permission.Channels, PermissionLevels.ChannelsEdit);
-            return ItemRules.ChannelThumbnail.LargestBytes;
+            return ItemRules.SmallPicture.LargestBytes;
+        }
+
+        if (request.IsServerIcon)
+        {
+            context.Require(Permission.ServerSettings, PermissionLevels.ServerSettingsChange);
+            return ItemRules.SmallPicture.LargestBytes;
         }
 
         if (isForItem)
@@ -104,12 +128,17 @@ internal static class UploadActions
         return ReadLimit(context, ServerSetting.FileMegabytes);
     }
 
-    private static void CheckSpace(ServerContext context, long size)
+    private static void CheckStorage(ServerContext context, long size)
     {
         long stored = FileStore.ReadStoredBytes(context.Connection, context.Server);
         ServerContext.Require(
             stored + size <= ReadLimit(context, ServerSetting.StorageMegabytes),
             ErrorCode.StorageFull);
+    }
+
+    private static void CheckSpace(ServerContext context, long size)
+    {
+        CheckStorage(context, size);
 
         // What others have announced has to fit as well.
         long missing = UploadStore.CountMissingBytes(context.Connection);

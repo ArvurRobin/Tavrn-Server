@@ -8,6 +8,7 @@ using Microsoft.Net.Http.Headers;
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Exports;
 using Tavrn.Node.Login;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Web;
 using Tavrn.Protocol;
@@ -48,6 +49,41 @@ internal static class FileEndpoints
         application.MapGet("/files/{server}/thumbnails/{file}", gate.ForUsers((context, session) => AnswerAsync(
             context,
             (server, thumbnail) => downloads.SendThumbnailAsync(context, session.Account, server, thumbnail))));
+        application.MapGet("/files/{server}/icons/{file}", gate.ForUsers((context, session) => AnswerAsync(
+            context,
+            (server, icon) => downloads.SendIconAsync(
+                context,
+                session.Account,
+                server,
+                icon,
+                context.Request.Headers[FileRules.InviteHeader].ToString()))));
+        application.MapGet("/files/{server}/pictures/{file}", gate.ForUsers((context, session) => AnswerAsync(
+            context,
+            (server, picture) => downloads.SendPictureAsync(context, session.Account, server, picture))));
+        MapOwnPicture(application, gate, downloads);
+    }
+
+    private static void MapOwnPicture(WebApplication application, ApiGate gate, FileDownloads downloads)
+    {
+        ProfilePictures pictures = application.Services.GetRequiredService<ProfilePictures>();
+        application.MapGet(FileRules.OwnPicturePath, gate.ForUsers((context, session) => AnswerAsync(
+            context,
+            () => downloads.SendOwnPictureAsync(context, session.Account))));
+        application.MapPut(FileRules.OwnPicturePath, gate.ForUsers((context, session) => AnswerAsync(
+            context,
+            async () =>
+            {
+                LimitLength(context, ItemRules.SmallPicture.LargestBytes);
+                await pictures.SetAsync(session.Account, context.Request.Body, context.RequestAborted);
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+            })));
+        application.MapDelete(FileRules.OwnPicturePath, gate.ForUsers((context, session) => AnswerAsync(
+            context,
+            async () =>
+            {
+                await pictures.RemoveAsync(session.Account, context.RequestAborted);
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+            })));
     }
 
     /// <summary>Answers a refusal with its reason.</summary>

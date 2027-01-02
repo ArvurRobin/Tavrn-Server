@@ -164,6 +164,29 @@ internal static class Joining
         return (server!, invite);
     }
 
+    /// <summary>
+    /// Finds a Server whose icon someone wants to see: the person is a member, can find it on the Node, or has an
+    /// invitation.
+    /// </summary>
+    /// <exception cref="RefusedException">There is no such Server, or this person must not learn about it.</exception>
+    public static ServerNumber FindForIcon(
+        SqliteConnection connection,
+        AccountId account,
+        ServerId id,
+        string inviteCode,
+        long now)
+    {
+        ServerRow? known = ServerStore.Find(connection, id);
+        if (known is { IsDeleted: false } && MemberStore.IsMember(connection, known.Number, account))
+        {
+            return known.Number;
+        }
+
+        (ServerRow server, _) = FindEntrance(connection, id, inviteCode, now);
+        ServerContext.Require(server.Id == id, ErrorCode.NotFound);
+        return server.Number;
+    }
+
     private static ListedServer DescribeListed(
         SqliteConnection connection,
         AccountId account,

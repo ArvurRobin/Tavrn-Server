@@ -49,4 +49,7 @@ internal enum EventKind
 
     /// <summary>A sticker, GIF or custom emoji is new, hidden or gone. The item is its ID.</summary>
     ItemChanged = 15,
+
+    /// <summary>The messages that someone wants to send later. Only the same person learns about it.</summary>
+    ScheduledMessagesChanged = 16,
 }

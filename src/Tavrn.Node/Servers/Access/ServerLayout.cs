@@ -13,25 +13,30 @@ internal sealed class ServerLayout
     private readonly Dictionary<long, RoleLayout> _roles;
     private readonly Dictionary<long, byte[]> _groups;
 
-    private readonly SortedList<long, ChannelKind> _channels;
+    private readonly SortedList<long, ChannelLayout> _channels;
     private readonly long[] _channelIds;
-    private readonly Dictionary<(long Channel, RuleTarget Target), byte[]> _rules;
+    private readonly Dictionary<(long Place, RuleTarget Target), byte[]> _rules;
+    private readonly Dictionary<(long Channel, RuleTarget Target), byte[]> _combinedRules;
 
     /// <param name="roles">All roles of the Server.</param>
     /// <param name="groups">The levels of each group on the whole Server.</param>
-    /// <param name="channels">All channels and their kinds.</param>
-    /// <param name="rules">The rules of the channels. Unset permissions have <see cref="Levels.NotSet"/>.</param>
+    /// <param name="channels">All channels.</param>
+    /// <param name="rules">
+    /// The rules of the channels and categories, which never have the same ID. Unset permissions have
+    /// <see cref="Levels.NotSet"/>.
+    /// </param>
     public ServerLayout(
         Dictionary<long, RoleLayout> roles,
         Dictionary<long, byte[]> groups,
-        SortedList<long, ChannelKind> channels,
-        Dictionary<(long Channel, RuleTarget Target), byte[]> rules)
+        SortedList<long, ChannelLayout> channels,
+        Dictionary<(long Place, RuleTarget Target), byte[]> rules)
     {
         _roles = roles;
         _groups = groups;
         _channels = channels;
         _channelIds = [.. channels.Keys];
         _rules = rules;
+        _combinedRules = CombineRules(channels, rules);
     }
 
     /// <summary>The role that everyone starts with.</summary>
@@ -64,36 +69,43 @@ internal sealed class ServerLayout
     /// <summary>Tells whether a channel has messages, either in itself or in the posts of a forum.</summary>
     public bool HasMessages(long channel)
     {
-        return _channels.TryGetValue(channel, out ChannelKind kind) && kind != ChannelKind.Voice;
+        return _channels.TryGetValue(channel, out ChannelLayout found) && found.Kind != ChannelKind.Voice;
     }
 
     public bool IsForum(long channel)
     {
-        return _channels.TryGetValue(channel, out ChannelKind kind) && kind == ChannelKind.Forum;
+        return _channels.TryGetValue(channel, out ChannelLayout found) && found.Kind == ChannelKind.Forum;
     }
 
     /// <summary>Tells whether someone with this profile sees the channel at all.</summary>
     public bool IsVisible(AccessProfile profile, long channel)
     {
-        if (!_channels.TryGetValue(channel, out ChannelKind kind))
+        if (!_channels.TryGetValue(channel, out ChannelLayout found))
         {
             return false;
         }
 
-        Permission needed = kind == ChannelKind.Voice ? Permission.Voice : Permission.Messages;
+        Permission needed = found.Kind == ChannelKind.Voice ? Permission.Voice : Permission.Messages;
         return profile.GetChannelLevels(channel)[(int)needed] > 0;
     }
 
-    /// <summary>Returns the rule of a channel for someone, or nothing if there is none.</summary>
-    public byte[]? FindRule(long channel, RuleTarget target)
+    /// <summary>Returns the rule that a channel or a category has itself, or nothing if there is none.</summary>
+    public byte[]? FindRule(long place, RuleTarget target)
     {
-        return _rules.GetValueOrDefault((channel, target));
+        return _rules.GetValueOrDefault((place, target));
+    }
+
+    /// <summary>Returns what counts in a channel for someone, together with what its category says.</summary>
+    public byte[]? FindCombinedRule(long channel, RuleTarget target)
+    {
+        return _combinedRules.GetValueOrDefault((channel, target));
     }
 
     /// <summary>
     /// Works out a profile. This is the only place that knows the order of the settings. In each channel, the first of
     /// these that is set counts: the rule for the account, the highest rule of its groups, the rule of its role, the
-    /// highest level of its role and its groups on the whole Server.
+    /// highest level of its role and its groups on the whole Server. Where the channel has no rule for one of them, the
+    /// rule of its category for the same one takes its place.
     /// </summary>
     public AccessProfile CreateProfile(RoleLayout role, IReadOnlyList<long> groups, AccountId account)
     {
@@ -117,10 +129,10 @@ internal sealed class ServerLayout
             serverLevels.AsSpan(0, PermissionRules.ChannelCount).CopyTo(levels);
 
             // From the weakest to the strongest, so that each overwrites the one before.
-            Overwrite(levels, FindRule(channel, new RuleTarget(RuleTargetKind.Role, role.Id)));
+            Overwrite(levels, FindCombinedRule(channel, new RuleTarget(RuleTargetKind.Role, role.Id)));
             CombineGroupRules(groupRules, channel, groups);
             Overwrite(levels, groupRules);
-            Overwrite(levels, FindRule(channel, new RuleTarget(RuleTargetKind.Account, account.Value)));
+            Overwrite(levels, FindCombinedRule(channel, new RuleTarget(RuleTargetKind.Account, account.Value)));
         }
 
         return new AccessProfile(serverLevels, _channelIds, channelLevels);
@@ -142,11 +154,42 @@ internal sealed class ServerLayout
         return CreateProfile(UserRole, _groups.ContainsKey(group) ? [group] : [], default);
     }
 
-    /// <summary>Tells whether any channel has a rule only for this account.</summary>
+    /// <summary>Tells whether any channel or category has a rule only for this account.</summary>
     public bool HasOwnRules(AccountId account)
     {
         var target = new RuleTarget(RuleTargetKind.Account, account.Value);
         return _rules.Keys.Any(key => key.Target == target);
+    }
+
+    /// <summary>
+    /// Gives each channel the rules of its category. Where both decide about the same permission for the same target,
+    /// the channel wins. Done once here, so that working out a profile does not have to look at categories.
+    /// </summary>
+    private static Dictionary<(long Channel, RuleTarget Target), byte[]> CombineRules(
+        SortedList<long, ChannelLayout> channels,
+        Dictionary<(long Place, RuleTarget Target), byte[]> rules)
+    {
+        // Most Servers have few rules, and none of them in a category.
+        ILookup<long, RuleTarget> ofCategories = rules.Keys
+            .Where(key => !channels.ContainsKey(key.Place))
+            .ToLookup(key => key.Place, key => key.Target);
+        if (ofCategories.Count == 0)
+        {
+            return rules;
+        }
+
+        var combined = new Dictionary<(long Channel, RuleTarget Target), byte[]>(rules);
+        foreach ((long channel, ChannelLayout layout) in channels)
+        {
+            foreach (RuleTarget target in ofCategories[layout.Category])
+            {
+                byte[] levels = [.. rules[(layout.Category, target)]];
+                Overwrite(levels, rules.GetValueOrDefault((channel, target)));
+                combined[(channel, target)] = levels;
+            }
+        }
+
+        return combined;
     }
 
     private static void Overwrite(Span<byte> levels, ReadOnlySpan<byte> rule)
@@ -165,7 +208,7 @@ internal sealed class ServerLayout
         combined.Fill(Levels.NotSet);
         foreach (long group in groups)
         {
-            ReadOnlySpan<byte> rule = FindRule(channel, new RuleTarget(RuleTargetKind.Group, group));
+            ReadOnlySpan<byte> rule = FindCombinedRule(channel, new RuleTarget(RuleTargetKind.Group, group));
             for (int i = 0; i < rule.Length; i++)
             {
                 if (rule[i] != Levels.NotSet && (combined[i] == Levels.NotSet || rule[i] > combined[i]))

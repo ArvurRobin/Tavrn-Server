@@ -8,7 +8,7 @@ internal static class AccountSections
 {
     private const string AccountSql = """
         SELECT 0, 0, account_id AS accountId, username, email, created_at AS createdAt, last_used_at AS lastUsedAt,
-            is_node_admin AS isNodeAdmin, hides_online_status AS isOnlineStatusHidden,
+            about, is_node_admin AS isNodeAdmin, hides_online_status AS isOnlineStatusHidden,
             suspended_at AS suspendedAt, suspension_reason AS suspensionReason
         FROM accounts WHERE account_id = $account
         """;
@@ -56,7 +56,7 @@ internal static class AccountSections
         SELECT messages.server_number, messages.message_id, messages.message_id AS messageId,
             display_name AS server, channels.name AS channel, threads.name AS thread,
             sent_at AS sentAt, edited_at AS editedAt, text, reply_to_id AS answersMessageId,
-            CAST(item_id AS TEXT) AS itemId,
+            forwarded_at AS originalSentAt, CAST(item_id AS TEXT) AS itemId,
             (SELECT group_concat(poll_options.text, char(10)) FROM poll_options
                 WHERE poll_options.message_id = messages.message_id) AS pollOptions
         FROM messages JOIN servers USING (server_number)
@@ -129,7 +129,30 @@ internal static class AccountSections
         ORDER BY attachments.server_number, file_id LIMIT $most
         """;
 
-    // Not sent yet. They are deleted after a day.
+    // See NotificationLevel in personal.proto.
+    private const string NotificationsSql = """
+        SELECT 0, 0, display_name AS server, channels.name AS channel,
+            CASE level WHEN 1 THEN 'Everything' WHEN 2 THEN 'Mentions' WHEN 3 THEN 'Nothing' END AS level,
+            NULLIF(muted_until, 0) AS mutedUntil
+        FROM server_members JOIN notification_settings USING (server_number, account_id)
+            JOIN servers USING (server_number) LEFT JOIN channels USING (server_number, channel_id)
+        WHERE account_id = $account
+        """;
+
+    // Only the numbers, because someone else has written the messages.
+    private const string SavedSql = """
+        SELECT 0, 0, display_name AS server, message_id AS messageId
+        FROM saved_messages JOIN servers USING (server_number) WHERE account_id = $account
+        """;
+
+    private const string ScheduledSql = """
+        SELECT 0, 0, display_name AS server, send_at AS sendAt, text, error <> 0 AS hasFailed
+        FROM server_members JOIN scheduled_messages USING (server_number, account_id)
+            JOIN servers USING (server_number)
+        WHERE account_id = $account
+        """;
+
+    // Not sent yet. They are deleted a day after the upload, or after the time of their scheduled message.
     private const string UploadsSql = """
         SELECT 0, 0, CAST(upload_id AS TEXT) AS fileId, display_name AS server, uploads.name, size,
             started_at AS startedAt
@@ -155,7 +178,10 @@ internal static class AccountSections
             FROM uploads WHERE account_id = $account AND file_number IS NOT NULL
             UNION ALL
             SELECT server_number, item_id, name, file_number, media_type
-            FROM repository_items WHERE added_by = $account)
+            FROM repository_items WHERE added_by = $account
+            UNION ALL
+            SELECT 0, picture_id, 'picture', file_number, media_type
+            FROM profile_pictures WHERE account_id = $account)
             JOIN files USING (file_number)
         WHERE (server, id) > ($server, $item) ORDER BY server, id LIMIT $most
         """;
@@ -178,6 +204,9 @@ internal static class AccountSections
         new("votes", VotesSql, IsLong: true),
         new("threads", ThreadsSql),
         new("readMarkers", ReadMarkersSql),
+        new("notifications", NotificationsSql),
+        new("savedMessages", SavedSql),
+        new("scheduledMessages", ScheduledSql),
         new("openReports", ReportsSql),
         new("notices", NoticesSql),
         new("logEntries", LogEntriesSql, IsLong: true),

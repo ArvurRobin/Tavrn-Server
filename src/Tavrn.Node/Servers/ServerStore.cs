@@ -11,7 +11,8 @@ internal static class ServerStore
 {
     private const string Columns = """
         servers.server_number, server_id, name, display_name, join_mode, is_listed, owner_id, suspension_reason,
-        servers.deleted_at, is_deleted_by_node_admin
+        servers.deleted_at, is_deleted_by_node_admin, description,
+        COALESCE((SELECT icon_id FROM server_icons WHERE server_icons.server_number = servers.server_number), 0)
         """;
 
     private const string FindSql = $"SELECT {Columns} FROM servers WHERE server_id = $id";
@@ -30,7 +31,8 @@ internal static class ServerStore
 
     private const string ChangeSql = """
         UPDATE servers
-        SET name = $name, display_name = $displayName, join_mode = $joinMode, is_listed = $isListed, rules = $rules
+        SET name = $name, display_name = $displayName, join_mode = $joinMode, is_listed = $isListed, rules = $rules,
+            description = $description
         WHERE server_number = $server
         """;
 
@@ -143,7 +145,8 @@ internal static class ServerStore
             ("$displayName", change.DisplayName),
             ("$joinMode", (long)change.JoinMode),
             ("$isListed", change.IsListed ? 1 : 0),
-            ("$rules", change.Rules));
+            ("$rules", change.Rules),
+            ("$description", change.Description));
     }
 
     public static void SetOwner(SqliteConnection connection, ServerNumber server, AccountId owner)
@@ -177,7 +180,7 @@ internal static class ServerStore
     {
         return connection.ReadAll(
             ListListedSql,
-            row => (ReadServer(row), row.GetInt32(10)),
+            row => (ReadServer(row), row.GetInt32(12)),
             ("$after", after),
             ("$most", most));
     }
@@ -244,6 +247,8 @@ internal static class ServerStore
             Owner: new AccountId(row.GetInt64(6)),
             SuspensionReason: row.GetStringOrNull(7),
             DeletedAt: row.GetInt64OrNull(8),
-            IsDeletedByNodeAdmin: row.GetBoolean(9));
+            IsDeletedByNodeAdmin: row.GetBoolean(9),
+            Description: row.GetString(10),
+            Icon: row.GetInt64(11));
     }
 }

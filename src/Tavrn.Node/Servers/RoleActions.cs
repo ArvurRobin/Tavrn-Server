@@ -12,6 +12,9 @@ internal static class RoleActions
     private const int MostRoles = 100;
     private const int MostGroups = 100;
 
+    // 8 bits each for red, green and blue.
+    private const uint HighestColor = 0xFFFFFF;
+
     public static Reply Create(ServerContext context, CreateRoleRequest request)
     {
         ServerLayout layout = RequireChange(context);
@@ -25,7 +28,7 @@ internal static class RoleActions
 
         List<long> order = RoleStore.ListCustom(context.Connection, context.Server);
         RoleStore.SetOrder(context.Connection, context.Server, [role.Id, .. order]);
-        RoleStore.AddRole(context.Connection, context.Server, role, name);
+        RoleStore.AddRole(context.Connection, context.Server, role, name, CheckColor(request.Color));
         context.RequireOwnRights(
             layout.CreateProfileOfRole(layout.UserRole),
             context.ReadLayoutAgain().CreateProfileOfRole(role));
@@ -42,10 +45,11 @@ internal static class RoleActions
         if (role.Kind == RoleKind.Custom)
         {
             name = CheckRoleName(context, role.Id, request.Name);
-            RoleStore.RenameRole(context.Connection, context.Server, role.Id, name);
             SetRank(context, role, request.Rank);
         }
 
+        uint color = CheckColor(request.Color);
+        RoleStore.ChangeRole(context.Connection, context.Server, role.Id, name, color);
         RoleStore.SetRoleLevels(context.Connection, context.Server, role.Id, ReadLevels(request.Levels));
         ServerLayout newLayout = context.ReadLayoutAgain();
         context.RequireOwnRights(
@@ -168,6 +172,12 @@ internal static class RoleActions
         byte[]? levels = Levels.TryRead(entries, PermissionRules.Count, missing: 0);
         ServerContext.Require(levels is not null, ErrorCode.InvalidRequest);
         return levels!;
+    }
+
+    private static uint CheckColor(uint color)
+    {
+        ServerContext.Require(color <= HighestColor, ErrorCode.InvalidRequest);
+        return color;
     }
 
     private static string CheckRoleName(ServerContext context, long role, string entered)

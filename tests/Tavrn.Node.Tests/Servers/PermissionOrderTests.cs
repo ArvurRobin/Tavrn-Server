@@ -14,12 +14,14 @@ public sealed class PermissionOrderTests
 {
     private const long TextChannel = 10;
     private const long VoiceChannel = 11;
+    private const long TextCategory = 12;
+    private const long AccountNumber = 1_234_567;
     private const long RoleId = 20;
     private const long FirstGroup = 30;
     private const long SecondGroup = 31;
 
     private static readonly DateTimeOffset s_now = new(2027, 1, 15, 12, 0, 0, TimeSpan.Zero);
-    private static readonly AccountId s_account = new(1_234_567);
+    private static readonly AccountId s_account = new(AccountNumber);
 
     /// <summary>Every permission with its highest level, the default of a user, and what stays in a time-out.</summary>
     private static readonly (Permission Permission, int Highest, int User, int TimeOut)[] s_table =
@@ -50,7 +52,7 @@ public sealed class PermissionOrderTests
         [SecondGroup] = new byte[PermissionRules.Count],
     };
 
-    private readonly Dictionary<(long Channel, RuleTarget Target), byte[]> _rules = [];
+    private readonly Dictionary<(long Place, RuleTarget Target), byte[]> _rules = [];
 
     public static TheoryData<Permission, int> EveryLevel()
     {
@@ -254,6 +256,36 @@ public sealed class PermissionOrderTests
         Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
     }
 
+    [Theory]
+    [InlineData((int)RuleTargetKind.Role, RoleId)]
+    [InlineData((int)RuleTargetKind.Group, FirstGroup)]
+    [InlineData((int)RuleTargetKind.Account, AccountNumber)]
+    public void RuleOfACategory_CountsInItsChannelsUntilTheyHaveTheirOwn(int kind, long target)
+    {
+        var targetKind = (RuleTargetKind)kind;
+        AddRule(targetKind, target, Permission.Messages, PermissionLevels.MessagesSend, TextCategory);
+
+        AssertChannelLevel(TextChannel, Permission.Messages, PermissionLevels.MessagesSend, CreateAccess());
+        AssertChannelLevel(VoiceChannel, Permission.Messages, level: 0, CreateAccess());
+
+        // Only what the channel says about the same permission counts more.
+        AddRule(targetKind, target, Permission.Files, level: 1);
+        AssertChannelLevel(TextChannel, Permission.Messages, PermissionLevels.MessagesSend, CreateAccess());
+        AssertChannelLevel(TextChannel, Permission.Files, level: 1, CreateAccess());
+
+        AddRule(targetKind, target, Permission.Messages, PermissionLevels.MessagesRead);
+        AssertChannelLevel(TextChannel, Permission.Messages, PermissionLevels.MessagesRead, CreateAccess());
+    }
+
+    [Fact]
+    public void RuleOfACategoryForAnAccount_CountsMoreThanOneOfTheChannelForItsRole()
+    {
+        AddRule(RuleTargetKind.Role, RoleId, Permission.Messages, PermissionLevels.MessagesSend);
+        AddRule(RuleTargetKind.Account, AccountNumber, Permission.Messages, level: 0, TextCategory);
+
+        AssertChannelLevel(TextChannel, Permission.Messages, level: 0, CreateAccess());
+    }
+
     private static bool Check(MemberAccess access)
     {
         return access.Can(Permission.Channels, PermissionLevels.ChannelsEdit, s_now)
@@ -273,12 +305,17 @@ public sealed class PermissionOrderTests
         _groups[FirstGroup][(int)permission] = opposite;
     }
 
-    private void AddRule(RuleTargetKind kind, long id, Permission permission, int level)
+    private void AddRule(
+        RuleTargetKind kind,
+        long id,
+        Permission permission,
+        int level,
+        long place = TextChannel)
     {
         byte[] levels = new byte[PermissionRules.ChannelCount];
         levels.AsSpan(1).Fill(Levels.NotSet);
         levels[(int)permission] = (byte)level;
-        _rules[(TextChannel, new RuleTarget(kind, id))] = levels;
+        _rules[(place, new RuleTarget(kind, id))] = levels;
     }
 
     private void AssertOnlyInTheTextChannel(Permission permission, int level)
@@ -308,10 +345,10 @@ public sealed class PermissionOrderTests
 
     private MemberAccess CreateAccess(RoleLayout role, DateTimeOffset? timedOutUntil = null)
     {
-        var channels = new SortedList<long, ChannelKind>
+        var channels = new SortedList<long, ChannelLayout>
         {
-            [TextChannel] = ChannelKind.Text,
-            [VoiceChannel] = ChannelKind.Voice,
+            [TextChannel] = new ChannelLayout(ChannelKind.Text, TextCategory),
+            [VoiceChannel] = new ChannelLayout(ChannelKind.Voice),
         };
         var roles = new Dictionary<long, RoleLayout> { [role.Id] = role };
         var layout = new ServerLayout(roles, _groups, channels, _rules);

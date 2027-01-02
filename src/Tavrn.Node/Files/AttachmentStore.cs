@@ -15,6 +15,13 @@ internal static class AttachmentStore
         FROM uploads WHERE upload_id = $upload AND server_number = $server
         """;
 
+    private const string CopySql = """
+        INSERT INTO attachments (
+            file_id, message_id, server_number, position, name, size, file_number, media_type, width, height)
+        SELECT $copy, $message, $server, position, name, size, file_number, media_type, width, height
+        FROM attachments WHERE file_id = $file AND server_number = $source
+        """;
+
     private const string ListSql = """
         SELECT file_id, name, size, media_type, width, height
         FROM attachments WHERE message_id = $message AND server_number = $server ORDER BY position
@@ -44,6 +51,28 @@ internal static class AttachmentStore
             ("$upload", upload),
             ("$server", server.Value));
         UploadStore.Remove(connection, server, upload);
+    }
+
+    /// <summary>Gives another message the same file. The content is not stored again.</summary>
+    /// <param name="connection">The connection of the change.</param>
+    /// <param name="source">The Server of the file.</param>
+    /// <param name="file">Which file.</param>
+    /// <param name="server">The Server of the other message.</param>
+    /// <param name="message">The other message.</param>
+    public static void Copy(
+        SqliteConnection connection,
+        ServerNumber source,
+        long file,
+        ServerNumber server,
+        long message)
+    {
+        connection.Run(
+            CopySql,
+            ("$file", file),
+            ("$source", source.Value),
+            ("$copy", RandomId.Create()),
+            ("$server", server.Value),
+            ("$message", message));
     }
 
     public static List<Attachment> List(SqliteConnection connection, ServerNumber server, long message)

@@ -25,6 +25,8 @@ internal static class PostActions
         long forum = (long)request.ChannelId;
         RequireForum(context, forum);
         context.RequireInChannel(forum, Permission.ThreadsAndPolls, PermissionLevels.ThreadsAndPollsCreate);
+        var wholeForum = new Place(forum, Thread: 0);
+        SlowModeRule.Require(context, wholeForum);
         string title = ThreadActions.CheckName(request.Title);
         List<ulong> tags = CheckTags(context, forum, request.TagIds);
         long? source = CheckSource(context, forum, request.SourceMessageId);
@@ -47,8 +49,9 @@ internal static class PostActions
             context.Connection,
             context.Server,
             context.Account,
-            new Place(forum, Thread: 0),
+            wholeForum,
             message);
+        SlowModeRule.Note(context, wholeForum);
         if (source is long marked)
         {
             context.Announce(EventKind.MessageChanged, marked);

@@ -58,6 +58,19 @@ internal static class ChatAnswers
                 Answers.ShowAll(reply.ItemList.Items, Describe);
                 break;
 
+            case Reply.ContentOneofCase.Profile:
+                string picture = reply.Profile.PictureId == 0 ? "" : $" (picture {reply.Profile.PictureId})";
+                Console.WriteLine($"{reply.Profile.Username}{picture}: {reply.Profile.About}");
+                break;
+
+            case Reply.ContentOneofCase.FoundMessageList:
+                Answers.ShowAll(reply.FoundMessageList.Messages, one => Describe(one.Message));
+                break;
+
+            case Reply.ContentOneofCase.ScheduledMessageList:
+                Answers.ShowAll(reply.ScheduledMessageList.Messages, Describe);
+                break;
+
             default:
                 Answers.Show(reply);
                 break;
@@ -74,6 +87,7 @@ internal static class ChatAnswers
         var time = DateTimeOffset.FromUnixTimeMilliseconds((long)message.SentAtMs);
         string author = message.AuthorName == "" ? "Deleted user" : message.AuthorName;
         string reply = message.ReplyToId == 0 ? "" : $" (reply to #{message.ReplyToId})";
+        string forwarded = message.Forwarded is null ? "" : " (forwarded)";
         string edited = message.EditedAtMs == 0 ? "" : " (edited)";
         string pinned = message.IsPinned ? " (pinned)" : "";
         string posts = string.Concat(message.CreatedPosts.Select(one => $" (post {one.ThreadId})"));
@@ -87,7 +101,7 @@ internal static class ChatAnswers
         string item = message.Item is null
             ? ""
             : message.Item.Item is null ? " [deleted sticker]" : $" [{Describe(message.Item.Item)}]";
-        return $"#{message.MessageId} {time.LocalDateTime:g} {author}{reply}: {message.Text}"
+        return $"#{message.MessageId} {time.LocalDateTime:g} {author}{reply}{forwarded}: {message.Text}"
             + $"{edited}{pinned}{item}{posts}{reactions}{poll}{files}";
     }
 
@@ -107,7 +121,15 @@ internal static class ChatAnswers
     {
         string pinned = thread.IsPinned ? " (pinned)" : "";
         string closed = thread.ClosedBy == ClosedBy.Nobody ? "" : " (closed)";
-        return $"Post {thread.ThreadId} \"{thread.Name}\"{DescribeTags(thread)}{pinned}{closed}";
+        return $"Post {thread.ThreadId} \"{thread.Name}\"{DescribeTags(thread)}{pinned}{closed}"
+            + $", {thread.ReplyCount} replies";
+    }
+
+    private static string Describe(ScheduledMessage message)
+    {
+        var time = DateTimeOffset.FromUnixTimeMilliseconds((long)message.SendAtMs);
+        string error = message.Error == ErrorCode.Unspecified ? "" : $" (not sent: {message.Error})";
+        return $"{message.ScheduledId} at {time.LocalDateTime:g}: {message.Message.Text}{error}";
     }
 
     private static string Describe(Post post)

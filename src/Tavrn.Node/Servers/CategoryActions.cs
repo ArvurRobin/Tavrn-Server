@@ -17,8 +17,13 @@ internal static class CategoryActions
 
         long category = RandomId.Create();
         ChannelStore.AddCategory(context.Connection, context.Server, category, name, position: count);
+        RuleActions.AddFirst(
+            context,
+            context.Permissions.GetLayout(context.Connection, context.Server),
+            new RulePlace(category, IsCategory: true),
+            request.Rules);
         context.Log(LoggedAction.CategoryCreated, subject: name);
-        context.Announce(Events.EventKind.AccessChanged);
+        context.FinishAccessChange();
         return new Reply { CreatedId = (ulong)category };
     }
 
@@ -46,11 +51,14 @@ internal static class CategoryActions
         ServerContext.Require(category is not null, ErrorCode.NotFound);
 
         // The channels go to the end of those without a category, in the order that they had.
+        List<long> channels =
+            ChannelStore.ListIdsInCategory(context.Connection, context.Server, request.CategoryId);
         List<long> order =
         [
             .. ChannelStore.ListIdsInCategory(context.Connection, context.Server, category: 0),
-            .. ChannelStore.ListIdsInCategory(context.Connection, context.Server, request.CategoryId),
+            .. channels,
         ];
+        RuleActions.KeepRules(context, request.CategoryId, channels);
         ChannelStore.RemoveCategory(context.Connection, context.Server, (long)request.CategoryId);
         ChannelStore.SetOrder(context.Connection, context.Server, order);
         categories.Remove(category!);
@@ -59,7 +67,20 @@ internal static class CategoryActions
             context.Server,
             categories.ConvertAll(one => (long)one.CategoryId));
         context.Log(LoggedAction.CategoryDeleted, subject: category!.Name);
-        context.Announce(Events.EventKind.AccessChanged);
+        context.FinishAccessChange();
         return new Reply();
+    }
+
+    /// <summary>Returns a category, unless the member must not know that it exists.</summary>
+    public static Category FindVisible(ServerContext context, ulong id)
+    {
+        Category? category = ChannelStore.ListCategories(context.Connection, context.Server)
+            .Find(one => one.CategoryId == id);
+        bool isVisible = category is not null
+            && (context.Access.Can(Permission.Channels, PermissionLevels.ChannelsEdit, context.Time)
+                || ChannelStore.ListIdsInCategory(context.Connection, context.Server, id)
+                    .Exists(context.Access.CanSee));
+        ServerContext.Require(isVisible, ErrorCode.NotFound);
+        return category!;
     }
 }

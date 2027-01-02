@@ -125,6 +125,38 @@ public sealed class ChatEventTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PersonalChanges_AreOnlyHeardByTheOwnDevices()
+    {
+        ulong id = await SendAsync(_test.Owner, "Lunch?");
+        var later = new ScheduleMessageRequest
+        {
+            Message = new SendMessageRequest { ChannelId = _channel, Text = "Later" },
+            SendAtMs = (ulong)_test.Gateway.Accounts.Clock.Now.AddHours(1).ToUnixTimeMilliseconds(),
+        };
+        await _test.SucceedAsync(_test.Member, new Request { ScheduleMessage = later });
+        var save = new SaveMessageRequest { MessageId = id, IsSaved = true };
+        await _test.SucceedAsync(_test.Member, new Request { SaveMessage = save });
+
+        Event scheduled =
+            await TestLiveServer.ReceiveAsync(_test.Member, Event.ContentOneofCase.ScheduledMessagesChanged);
+        Event saved = await TestLiveServer.ReceiveAsync(_test.Member, Event.ContentOneofCase.OwnMarksChanged);
+        Assert.Equal(_test.Id, scheduled.ServerId);
+        Assert.Equal((id, true), (saved.OwnMarksChanged.MessageId, saved.OwnMarksChanged.IsSaved));
+
+        await SendAsync(_test.Member, "Yes");
+        while (true)
+        {
+            Event next = (await _test.Owner.ReceiveAsync(TestEnd)).Event;
+            Assert.NotEqual(Event.ContentOneofCase.OwnMarksChanged, next.ContentCase);
+            Assert.NotEqual(Event.ContentOneofCase.ScheduledMessagesChanged, next.ContentCase);
+            if (next.MessageChanged?.Text == "Yes")
+            {
+                break;
+            }
+        }
+    }
+
+    [Fact]
     public async Task Return_BringsTheMessagesThatWereMissed()
     {
         AccountId member = _test.GetAccount(_test.Member);

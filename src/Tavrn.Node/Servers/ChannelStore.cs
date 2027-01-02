@@ -1,12 +1,12 @@
 using Microsoft.Data.Sqlite;
 using Tavrn.Hosting.Storage;
-using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol.Messages;
 
 namespace Tavrn.Node.Servers;
 
 /// <summary>
-/// SQL for channels, their rules, and categories. The tags of forums are in <see cref="ForumTagStore"/>.
+/// SQL for channels and categories. Their rules are in <see cref="RuleStore"/>, and the tags of forums in
+/// <see cref="ForumTagStore"/>.
 /// </summary>
 internal static class ChannelStore
 {
@@ -15,7 +15,8 @@ internal static class ChannelStore
         SELECT channel_id, channels.kind, channels.name, topic, COALESCE(channels.category_id, 0),
             COALESCE((SELECT thumbnail_id FROM channel_thumbnails
                 WHERE channel_thumbnails.server_number = $server
-                    AND channel_thumbnails.channel_id = channels.channel_id), 0)
+                    AND channel_thumbnails.channel_id = channels.channel_id), 0),
+            slow_mode_seconds
         FROM channels
         LEFT JOIN categories ON categories.server_number = channels.server_number
             AND categories.category_id = channels.category_id
@@ -26,19 +27,25 @@ internal static class ChannelStore
     private const string FindSql = """
         SELECT channel_id, kind, name, topic, COALESCE(category_id, 0),
             COALESCE((SELECT thumbnail_id FROM channel_thumbnails
-                WHERE channel_thumbnails.server_number = $server AND channel_thumbnails.channel_id = $channel), 0)
+                WHERE channel_thumbnails.server_number = $server AND channel_thumbnails.channel_id = $channel), 0),
+            slow_mode_seconds
         FROM channels
         WHERE server_number = $server AND channel_id = $channel
         """;
 
     private const string AddSql = """
-        INSERT INTO channels (server_number, channel_id, kind, name, topic, category_id, position)
-        VALUES ($server, $channel, $kind, $name, $topic, $category, 0)
+        INSERT INTO channels (server_number, channel_id, kind, name, topic, category_id, position, slow_mode_seconds)
+        VALUES ($server, $channel, $kind, $name, $topic, $category, 0, $slowMode)
         """;
 
     private const string ChangeSql = """
-        UPDATE channels SET name = $name, topic = $topic, category_id = $category
+        UPDATE channels SET name = $name, topic = $topic, category_id = $category,
+            slow_mode_seconds = $slowMode
         WHERE server_number = $server AND channel_id = $channel
+        """;
+
+    private const string ReadSlowModeSql = """
+        SELECT slow_mode_seconds FROM channels WHERE server_number = $server AND channel_id = $channel
         """;
 
     private const string RemoveSql = "DELETE FROM channels WHERE server_number = $server AND channel_id = $channel";
@@ -73,21 +80,6 @@ internal static class ChannelStore
         DELETE FROM categories WHERE server_number = $server AND category_id = $category;
         """;
 
-    private const string RemoveRuleSql = """
-        DELETE FROM channel_levels
-        WHERE server_number = $server AND channel_id = $channel AND target_kind = $kind AND target_id = $target
-        """;
-
-    private const string AddRuleLevelSql = """
-        INSERT INTO channel_levels (server_number, channel_id, target_kind, target_id, permission, level)
-        VALUES ($server, $channel, $kind, $target, $permission, $level)
-        """;
-
-    private const string ListRuleTargetsSql = """
-        SELECT DISTINCT target_kind, target_id FROM channel_levels
-        WHERE server_number = $server AND channel_id = $channel
-        """;
-
     /// <summary>Lists the channels in the order in which apps show them, without levels and tags.</summary>
     public static List<Channel> List(SqliteConnection connection, ServerNumber server)
     {
@@ -111,10 +103,11 @@ internal static class ChannelStore
             ("$kind", (long)channel.Kind),
             ("$name", channel.Name),
             ("$topic", channel.Topic),
-            ("$category", ToKey(channel.CategoryId)));
+            ("$category", ToKey(channel.CategoryId)),
+            ("$slowMode", channel.SlowModeSeconds));
     }
 
-    /// <summary>Changes the name, the topic and the category.</summary>
+    /// <summary>Changes the name, the topic, the category and the slow mode.</summary>
     public static void Change(SqliteConnection connection, ServerNumber server, Channel channel)
     {
         connection.Run(
@@ -123,7 +116,14 @@ internal static class ChannelStore
             ("$channel", (long)channel.ChannelId),
             ("$name", channel.Name),
             ("$topic", channel.Topic),
-            ("$category", ToKey(channel.CategoryId)));
+            ("$category", ToKey(channel.CategoryId)),
+            ("$slowMode", channel.SlowModeSeconds));
+    }
+
+    /// <summary>Returns how many seconds members have to wait between two messages, or 0.</summary>
+    public static long ReadSlowMode(SqliteConnection connection, ServerNumber server, long channel)
+    {
+        return connection.ReadValue(ReadSlowModeSql, ("$server", server.Value), ("$channel", channel)) as long? ?? 0;
     }
 
     public static void Remove(SqliteConnection connection, ServerNumber server, long channel)
@@ -197,48 +197,6 @@ internal static class ChannelStore
         connection.Run(RemoveCategorySql, ("$server", server.Value), ("$category", category));
     }
 
-    /// <summary>Replaces the rule of a channel for a role, a group or an account.</summary>
-    /// <param name="connection">The connection of the change.</param>
-    /// <param name="server">Which Server.</param>
-    /// <param name="channel">Which channel.</param>
-    /// <param name="target">For whom.</param>
-    /// <param name="levels">Permissions that follow the Server have <see cref="Levels.NotSet"/>.</param>
-    public static void SetRule(
-        SqliteConnection connection,
-        ServerNumber server,
-        long channel,
-        RuleTarget target,
-        byte[] levels)
-    {
-        connection.Run(
-            RemoveRuleSql,
-            ("$server", server.Value),
-            ("$channel", channel),
-            ("$kind", (long)target.Kind),
-            ("$target", target.Id));
-        foreach ((int permission, byte level) in levels.Index().Skip(1).Where(entry => entry.Item != Levels.NotSet))
-        {
-            connection.Run(
-                AddRuleLevelSql,
-                ("$server", server.Value),
-                ("$channel", channel),
-                ("$kind", (long)target.Kind),
-                ("$target", target.Id),
-                ("$permission", permission),
-                ("$level", (long)level));
-        }
-    }
-
-    /// <summary>Lists for whom a channel has rules.</summary>
-    public static List<RuleTarget> ListRuleTargets(SqliteConnection connection, ServerNumber server, long channel)
-    {
-        return connection.ReadAll(
-            ListRuleTargetsSql,
-            row => new RuleTarget((RuleTargetKind)row.GetInt64(0), row.GetInt64(1)),
-            ("$server", server.Value),
-            ("$channel", channel));
-    }
-
     private static long? ToKey(ulong category)
     {
         return category == 0 ? null : (long)category;
@@ -254,6 +212,7 @@ internal static class ChannelStore
             Topic = row.GetString(3),
             CategoryId = (ulong)row.GetInt64(4),
             ThumbnailId = (ulong)row.GetInt64(5),
+            SlowModeSeconds = (uint)row.GetInt64(6),
         };
     }
 
