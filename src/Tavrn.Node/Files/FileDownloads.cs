@@ -1,7 +1,9 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
+using Tavrn.Hosting.Storage;
 using Tavrn.Node.Accounts;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Repositories;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Web;
@@ -17,12 +19,16 @@ namespace Tavrn.Node.Files;
 internal sealed class FileDownloads
 {
     private readonly ServerRequests _servers;
+    private readonly Database _database;
     private readonly ContentFolder _folder;
+    private readonly TimeProvider _time;
 
-    public FileDownloads(ServerRequests servers, ContentFolder folder)
+    public FileDownloads(ServerRequests servers, Database database, ContentFolder folder, TimeProvider time)
     {
         _servers = servers;
+        _database = database;
         _folder = folder;
+        _time = time;
     }
 
     /// <summary>Sends a file of a message, or the part that the app has asked for.</summary>
@@ -62,6 +68,55 @@ internal sealed class FileDownloads
             context.RequestAborted);
         ServerContext.Require(found is not null, ErrorCode.NotFound);
         await SendAsync(context, found!.Content);
+    }
+
+    /// <summary>Sends the icon of a Server, also to people who are still looking at it from outside.</summary>
+    /// <param name="context">The web request.</param>
+    /// <param name="account">Who wants to see it.</param>
+    /// <param name="server">Which Server.</param>
+    /// <param name="icon">The ID that the Server names.</param>
+    /// <param name="inviteCode">The code of an invitation, or empty.</param>
+    /// <exception cref="RefusedException">There is no such icon for this person.</exception>
+    public async Task SendIconAsync(
+        HttpContext context,
+        AccountId account,
+        ServerId server,
+        ulong icon,
+        string inviteCode)
+    {
+        long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        FileContent? content = await _database.ReadAsync(
+            connection => IconStore.Find(
+                connection,
+                Joining.FindForIcon(connection, account, server, inviteCode, now),
+                (long)icon),
+            context.RequestAborted);
+        ServerContext.Require(content is not null, ErrorCode.NotFound);
+        await SendAsync(context, content!);
+    }
+
+    /// <summary>Sends the profile picture of a member to other members.</summary>
+    /// <exception cref="RefusedException">There is no such picture for this member.</exception>
+    public async Task SendPictureAsync(HttpContext context, AccountId account, ServerId server, ulong picture)
+    {
+        FileContent? content = await _servers.ReadAsync(
+            account,
+            server,
+            member => ProfileStore.FindPicture(member.Connection, member.Server, (long)picture),
+            context.RequestAborted);
+        ServerContext.Require(content is not null, ErrorCode.NotFound);
+        await SendAsync(context, content!);
+    }
+
+    /// <summary>Sends someone the own profile picture.</summary>
+    /// <exception cref="RefusedException">There is none.</exception>
+    public async Task SendOwnPictureAsync(HttpContext context, AccountId account)
+    {
+        FileContent? content = await _database.ReadAsync(
+            connection => ProfileStore.FindOwnPicture(connection, account),
+            context.RequestAborted);
+        ServerContext.Require(content is not null, ErrorCode.NotFound);
+        await SendAsync(context, content!);
     }
 
     private static FileContent FindFile(ServerContext member, long file)

@@ -83,7 +83,7 @@ internal sealed class TestAccounts : IAsyncDisposable
         _keys = (await store.OpenAsync(cancellationToken)).Keys!;
         Permissions = new Permissions(_database);
         Files = new ContentFolder(_temporary.Path, () => FreeDiskBytes);
-        Services = new ServerServices(Permissions, new MessageLimits(Clock), Online, Files);
+        Services = new ServerServices(Permissions, new MessageLimits(Clock), new SlowMode(), Online, Files);
         Accounts = new AccountService(_database, Passwords, _keys, Permissions, Clock);
         Administration = new AccountAdministration(_database, Clock);
         SecondFactor = new SecondFactor(_database, _keys, Clock);

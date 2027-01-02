@@ -52,10 +52,11 @@ internal static class AccountDeletionStore
         DELETE FROM authenticators WHERE account_id = $id;
         DELETE FROM backup_codes WHERE account_id = $id;
         DELETE FROM login_resets WHERE account_id = $id;
+        DELETE FROM profile_pictures WHERE account_id = $id;
         UPDATE accounts
         SET username = NULL, password_hash = NULL, email = NULL, is_node_admin = 0, created_at = 0,
             suspended_at = NULL, suspension_reason = NULL, deleted_at = NULL, hides_online_status = 0,
-            last_used_at = 0, warned_at = NULL
+            last_used_at = 0, warned_at = NULL, about = ''
         WHERE account_id = $id;
         """;
 

@@ -65,14 +65,34 @@ internal static class ServerActions
             request.IsListed,
             request.JoinMode);
         string? rules = EnteredText.TidyText(request.Rules, EnteredText.LongestRules);
-        ServerContext.Require(rules is not null, ErrorCode.InvalidText);
+        string? description = EnteredText.TidyText(request.Description, ProfileRules.LongestDescription);
+        ServerContext.Require(rules is not null && description is not null, ErrorCode.InvalidText);
         ServerContext.Require(
             !ServerStore.IsNameTaken(context.Connection, context.Server, request.Name),
             ErrorCode.NameTaken);
 
         request.Rules = rules;
+        request.Description = description;
         ServerStore.Change(context.Connection, context.Server, request);
         context.Log(LoggedAction.ServerChanged, subject: request.Name);
+        context.Announce(EventKind.ServerChanged);
+        return new Reply();
+    }
+
+    /// <summary>Gives the Server another icon, or takes it away.</summary>
+    public static Reply SetIcon(ServerContext context, SetServerIconRequest request)
+    {
+        context.Require(Permission.ServerSettings, PermissionLevels.ServerSettingsChange);
+        UploadRow? upload = request.UploadId == 0 ? null : UploadActions.FindOwn(context, request.UploadId);
+        ServerContext.Require(upload is null or { IsForIcon: true }, ErrorCode.InvalidRequest);
+        ServerContext.Require(upload is null or { FileNumber: not null }, ErrorCode.UploadIncomplete);
+        IconStore.RemoveAll(context.Connection, context.Server);
+        if (upload is not null)
+        {
+            IconStore.Add(context.Connection, context.Server, upload.Id);
+        }
+
+        context.Log(LoggedAction.ServerChanged, subject: context.Row.Name);
         context.Announce(EventKind.ServerChanged);
         return new Reply();
     }

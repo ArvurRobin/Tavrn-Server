@@ -1,6 +1,7 @@
 using Google.Protobuf;
 using Microsoft.Data.Sqlite;
 using Tavrn.Node.Accounts;
+using Tavrn.Node.Personal;
 using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol;
 using Tavrn.Protocol.Messages;
@@ -23,6 +24,8 @@ internal static class ServerMessages
             IsListed = server.IsListed,
             JoinMode = server.JoinMode,
             OwnerId = (ulong)server.Owner.Value,
+            Description = server.Description,
+            IconId = (ulong)server.Icon,
         };
     }
 
@@ -39,6 +42,7 @@ internal static class ServerMessages
                 ? (ulong)(server.DeletedAt!.Value + (long)ArchiveTime.TotalMilliseconds)
                 : 0,
             LongestMessage = SettingStore.Read(connection, server.Number, ServerSetting.MessageCharacters).Value,
+            Notifications = { NotificationStore.List(connection, server.Number, access.Account) },
         };
     }
 

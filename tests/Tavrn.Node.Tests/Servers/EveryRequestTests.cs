@@ -249,6 +249,13 @@ public sealed class EveryRequestTests : IAsyncLifetime
             request.SendMessage.ReplyToId = 0;
         }
 
+        if (request.ForwardMessage is not null)
+        {
+            Assert.Equal(ErrorCode.NotAllowed, await _test.FailAsync(author, request.Clone()));
+            request.ForwardMessage.ChannelId = await _test.FindFirstChannelAsync();
+            request.ForwardMessage.ThreadId = 0;
+        }
+
         if (request.CancelInvite is not null)
         {
             Assert.Equal(ErrorCode.NotFound, await _test.FailAsync(author, request.Clone()));
@@ -260,6 +267,12 @@ public sealed class EveryRequestTests : IAsyncLifetime
         {
             Assert.Equal(ErrorCode.NotFound, await _test.FailAsync(author, request.Clone()));
             request.SetChannelThumbnail.UploadId = await _test.AddThumbnailUploadAsync(author);
+        }
+
+        if (request.SetServerIcon is not null)
+        {
+            Assert.Equal(ErrorCode.NotFound, await _test.FailAsync(author, request.Clone()));
+            request.SetServerIcon.UploadId = await _test.AddIconUploadAsync(author);
         }
 
         if (request.CreatePost is not null)
@@ -329,6 +342,8 @@ public sealed class EveryRequestTests : IAsyncLifetime
             "message_removals", "reports", "notices",
             "uploads", "attachments", "repository_items", "foreign_items",
             "forum_tags", "post_tags", "channel_thumbnails",
+            "category_levels", "notification_settings", "saved_messages", "scheduled_messages", "forwards",
+            "server_icons", "profile_pictures",
         ];
         IEnumerable<string> counts = tables.Select(table => $"(SELECT COUNT(*) FROM {table})");
         return (string)await _test.Accounts.ReadAsync($"SELECT {string.Join(" || ' ' || ", counts)}", TestEnd);

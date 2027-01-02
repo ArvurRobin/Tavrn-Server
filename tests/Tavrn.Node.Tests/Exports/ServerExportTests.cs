@@ -7,6 +7,7 @@ using Tavrn.Node.Exports;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Tests.Accounts;
 using Tavrn.Node.Tests.Files;
+using Tavrn.Node.Tests.Servers;
 using Tavrn.Protocol.Messages;
 using Xunit;
 
@@ -100,6 +101,22 @@ public sealed class ServerExportTests : IAsyncLifetime
         Assert.Equal((Write(thread), "Sound"), ((string)saved["threadId"]!, (string)saved["name"]!));
         Assert.Equal(tags.Select(Write).Order(), ((string)saved["tagIds"]!).Split(' ').Order());
         Assert.Equal(picture, files[$"files/{thumbnail}.png"]);
+    }
+
+    [Fact]
+    public async Task Export_ContainsTheIconAndTheRulesOfCategories()
+    {
+        await _test.SetIconAsync(Pictures.Png());
+        ulong role = await _test.Chat.Servers.FindRoleAsync(RoleKind.User);
+        var rule = new ChannelRule { RoleId = role, Levels = { TestServers.Level(Permission.Messages, level: 1) } };
+        var create = new CreateCategoryRequest { Name = "News", Rules = { rule } };
+        await _test.Chat.Servers.SucceedAsync(Owner, new Request { CreateCategory = create });
+
+        (JsonNode data, Dictionary<string, byte[]> files) = await ExportAsync();
+
+        Assert.Equal(Pictures.Png(), files[$"files/{(string)data["server"]![0]!["iconId"]!}.png"]);
+        JsonNode saved = Assert.Single(data["categoryPermissions"]!.AsArray())!;
+        Assert.Equal(Write(role), (string)saved["roleId"]!);
     }
 
     [Fact]

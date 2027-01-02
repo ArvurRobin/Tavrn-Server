@@ -12,6 +12,9 @@ internal static class ChannelActions
     // This keeps the list of channels below the size that one message can have.
     private const int MostChannels = 200;
 
+    // 6 hours.
+    private const uint LongestSlowMode = 21_600;
+
     public static Reply Create(ServerContext context, CreateChannelRequest request)
     {
         context.Require(Permission.Channels, PermissionLevels.ChannelsCreate);
@@ -27,12 +30,13 @@ internal static class ChannelActions
             Name = TidyName(request.Name),
             Topic = TidyTopic(request.Topic),
             CategoryId = CheckCategory(context, request.CategoryId),
+            SlowModeSeconds = CheckSlowMode(request.SlowModeSeconds),
         };
 
         List<long> order = ChannelStore.ListIdsInCategory(context.Connection, context.Server, channel.CategoryId);
         ChannelStore.Add(context.Connection, context.Server, channel);
         ChannelStore.SetOrder(context.Connection, context.Server, [.. order, (long)channel.ChannelId]);
-        ChannelRuleActions.AddFirst(context, layout, (long)channel.ChannelId, request.Rules);
+        RuleActions.AddFirst(context, layout, new RulePlace((long)channel.ChannelId), request.Rules);
 
         context.Log(LoggedAction.ChannelCreated, subject: channel.Name);
         context.FinishAccessChange();
@@ -45,15 +49,23 @@ internal static class ChannelActions
         Channel channel = FindVisible(context, request.ChannelId);
         channel.Name = TidyName(request.Name);
         channel.Topic = TidyTopic(request.Topic);
+        channel.SlowModeSeconds = CheckSlowMode(request.SlowModeSeconds);
+        ulong oldCategory = channel.CategoryId;
         channel.CategoryId = CheckCategory(context, request.CategoryId);
+        ServerLayout before = context.Permissions.GetLayout(context.Connection, context.Server);
         ChannelStore.Change(context.Connection, context.Server, channel);
+        if (channel.CategoryId != oldCategory)
+        {
+            RuleActions.CheckMove(context, before, oldCategory, channel.CategoryId);
+        }
 
         List<long> order = ChannelStore.ListIdsInCategory(context.Connection, context.Server, channel.CategoryId);
         Move(order, (long)channel.ChannelId, request.Position);
         ChannelStore.SetOrder(context.Connection, context.Server, order);
 
+        // Another category can have other rules.
         context.Log(LoggedAction.ChannelChanged, subject: channel.Name);
-        context.Announce(Events.EventKind.AccessChanged);
+        context.FinishAccessChange();
         return new Reply();
     }
 
@@ -116,6 +128,12 @@ internal static class ChannelActions
         string? topic = EnteredText.TidyText(entered, EnteredText.LongestTopic);
         ServerContext.Require(topic is not null, ErrorCode.InvalidText);
         return topic!;
+    }
+
+    private static uint CheckSlowMode(uint seconds)
+    {
+        ServerContext.Require(seconds <= LongestSlowMode, ErrorCode.InvalidRequest);
+        return seconds;
     }
 
     private static ulong CheckCategory(ServerContext context, ulong category)

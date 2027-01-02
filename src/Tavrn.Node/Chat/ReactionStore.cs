@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Tavrn.Hosting.Storage;
 using Tavrn.Node.Accounts;
+using Tavrn.Node.Personal;
 using Tavrn.Node.Servers;
 using Tavrn.Protocol.Messages;
 
@@ -93,16 +94,25 @@ internal static class ReactionStore
             ("$message", message),
             ("$account", account.Value),
             ("$server", server.Value));
-        OwnMarks marks = DescribeOwn((ulong)message, emojis as string);
+        OwnMarks marks = DescribeOwn(
+            (ulong)message,
+            emojis as string,
+            SavedStore.IsSaved(connection, server, account, message));
         marks.Votes.AddRange(PollStore.ListVotes(connection, server, message, account));
         return marks;
     }
 
     /// <param name="message">Which message.</param>
     /// <param name="emojis">The own reactions, separated by spaces, or nothing.</param>
-    public static OwnMarks DescribeOwn(ulong message, string? emojis)
+    /// <param name="isSaved">Whether the message is on the personal list.</param>
+    public static OwnMarks DescribeOwn(ulong message, string? emojis, bool isSaved)
     {
-        return new OwnMarks { MessageId = message, Reactions = { emojis?.Split(' ') ?? [] } };
+        return new OwnMarks
+        {
+            MessageId = message,
+            Reactions = { emojis?.Split(' ') ?? [] },
+            IsSaved = isSaved,
+        };
     }
 
     private static bool Run(

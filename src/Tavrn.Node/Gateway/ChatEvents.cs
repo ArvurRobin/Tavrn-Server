@@ -19,7 +19,9 @@ internal static class ChatEvents
     /// <summary>Tells whether this class describes the event.</summary>
     public static bool Describes(EventKind kind)
     {
-        return kind is (>= EventKind.MessageChanged and <= EventKind.ReportsChanged) or EventKind.ItemChanged;
+        return kind is (>= EventKind.MessageChanged and <= EventKind.ReportsChanged)
+            or EventKind.ItemChanged
+            or EventKind.ScheduledMessagesChanged;
     }
 
     /// <summary>Describes an event.</summary>
@@ -57,6 +59,9 @@ internal static class ChatEvents
 
             case EventKind.ItemChanged:
                 return (DescribeItem(connection, server, item), _ => true);
+
+            case EventKind.ScheduledMessagesChanged:
+                return (new Event { ScheduledMessagesChanged = new ScheduledMessagesChanged() }, _ => true);
 
             default:
                 throw new InvalidOperationException($"No message exists for the event {stored.Kind}.");

@@ -20,7 +20,7 @@ internal static class ItemActions
     {
         context.Require(Permission.Repositories, PermissionLevels.RepositoriesAdd);
         UploadRow upload = UploadActions.FindOwn(context, request.UploadId);
-        ServerContext.Require(upload.Channel is null && !upload.IsForThumbnail, ErrorCode.InvalidRequest);
+        ServerContext.Require(upload.IsForItem, ErrorCode.InvalidRequest);
         ServerContext.Require(upload.FileNumber is not null, ErrorCode.UploadIncomplete);
         string? name = upload.ItemKind == ItemKind.Emoji
             ? EmojiReference.IsNameAllowed(request.Name) ? request.Name : null

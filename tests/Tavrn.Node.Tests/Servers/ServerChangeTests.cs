@@ -44,6 +44,21 @@ public sealed class ServerChangeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RoleColor_IsShownAndHasThreeParts()
+    {
+        ulong role = await _test.CreateRoleAsync("Helper", []);
+        var change = new ChangeRoleRequest { RoleId = role, Name = "Helper", Rank = 1, Color = 0xFF8800 };
+        await _test.SucceedAsync(_test.Owner, new Request { ChangeRole = change });
+
+        LoadedServer loaded = await _test.LoadAsync(_test.Owner);
+        Assert.Equal(0xFF8800u, loaded.Roles.Roles.Single(one => one.RoleId == role).Color);
+
+        change.Color = 0x1000000;
+        ErrorCode error = await _test.FailAsync(_test.Owner, new Request { ChangeRole = change });
+        Assert.Equal(ErrorCode.InvalidRequest, error);
+    }
+
+    [Fact]
     public async Task Create_StopsAtTheLimitButNotForNodeAdmins()
     {
         AccountId anna = await _test.Accounts.SignUpAsync("Anna", TestEnd);

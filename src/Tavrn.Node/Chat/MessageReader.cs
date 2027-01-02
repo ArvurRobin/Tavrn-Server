@@ -31,7 +31,9 @@ internal static class MessageReader
                     AND threads.source_message_id = messages.message_id),
             (SELECT group_concat(emoji, ' ') FROM reactions
                 WHERE reactions.message_id = messages.message_id AND account_id = $account),
-            attachment_count, messages.item_id
+            attachment_count, messages.item_id, COALESCE(forwarded_at, 0),
+            EXISTS (SELECT 1 FROM saved_messages
+                WHERE saved_messages.account_id = $account AND saved_messages.message_id = messages.message_id)
         """;
 
     private const string FromMessages = "FROM messages LEFT JOIN accounts ON accounts.account_id = author_id";
@@ -41,9 +43,10 @@ internal static class MessageReader
         WHERE messages.message_id = $message AND messages.server_number = $server
         """;
 
+    // The plus keeps SQLite from reading the whole Server to find a few numbers.
     private const string ReadAllSql = $"""
         {Columns} {FromMessages}
-        WHERE messages.message_id IN (SELECT value FROM json_each($messages)) AND messages.server_number = $server
+        WHERE messages.message_id IN (SELECT value FROM json_each($messages)) AND +messages.server_number = $server
         """;
 
     private const string InPlace = $"""
@@ -65,11 +68,12 @@ internal static class MessageReader
         """;
 
     // The index finds the words together with the Server. The channels are checked here, because a list of up to 200
-    // of them would make the query of the index slow.
+    // of them would make the query of the index slow. CROSS JOIN makes SQLite begin with the words. It would otherwise
+    // look up every message of the Server among them.
     private const string SearchSql = $"""
-        {Columns} FROM message_search JOIN messages ON messages.message_id = message_search.rowid
+        {Columns} FROM message_search CROSS JOIN messages ON messages.message_id = message_search.rowid
         JOIN accounts ON accounts.account_id = author_id
-        WHERE message_search MATCH $query AND message_search.rowid < $limit
+        WHERE message_search MATCH $query AND message_search.rowid >= $first AND message_search.rowid < $limit
             AND messages.server_number = $server
             AND messages.channel_id IN (SELECT value FROM json_each($channels))
             AND ($author = 0 OR author_id = $author)
@@ -79,17 +83,42 @@ internal static class MessageReader
 
     // The same for the titles of posts, which stand for the first message, also if that one is deleted.
     private const string SearchTitlesSql = $"""
-        {Columns} FROM title_search JOIN messages ON messages.message_id = title_search.rowid
+        {Columns} FROM title_search CROSS JOIN messages ON messages.message_id = title_search.rowid
         JOIN threads ON threads.server_number = messages.server_number AND threads.channel_id = messages.channel_id
             AND threads.message_id = messages.message_id
         JOIN accounts AS creators ON creators.account_id = threads.created_by
         LEFT JOIN accounts ON accounts.account_id = author_id
-        WHERE title_search MATCH $query AND title_search.rowid < $limit
+        WHERE title_search MATCH $query AND title_search.rowid >= $first AND title_search.rowid < $limit
             AND messages.server_number = $server
             AND messages.channel_id IN (SELECT value FROM json_each($channels))
             AND ($author = 0 OR threads.created_by = $author)
             AND creators.deletes_messages = 0
         ORDER BY title_search.rowid DESC LIMIT $most
+        """;
+
+    // Without words, each of these reads the newest messages from the index that has the fewest others in it.
+    private const string BrowseConditions = """
+        WHERE messages.server_number = $server AND messages.message_id >= $first AND messages.message_id < $limit
+            AND messages.channel_id IN (SELECT value FROM json_each($channels))
+            AND is_deleted = 0 AND deletes_messages = 0
+        """;
+
+    private const string BrowseSql = $"""
+        {Columns} FROM messages INDEXED BY messages_by_server JOIN accounts ON accounts.account_id = author_id
+        {BrowseConditions}
+        ORDER BY messages.message_id DESC LIMIT $most
+        """;
+
+    private const string BrowseAuthorSql = $"""
+        {Columns} FROM messages INDEXED BY messages_by_author JOIN accounts ON accounts.account_id = author_id
+        {BrowseConditions} AND author_id = $author
+        ORDER BY messages.message_id DESC LIMIT $most
+        """;
+
+    private const string BrowseFilesSql = $"""
+        {Columns} FROM messages INDEXED BY messages_with_files JOIN accounts ON accounts.account_id = author_id
+        {BrowseConditions} AND attachment_count > 0 AND ($author = 0 OR author_id = $author)
+        ORDER BY messages.message_id DESC LIMIT $most
         """;
 
     /// <summary>Returns a message as everyone sees it, also if it is deleted.</summary>
@@ -209,15 +238,21 @@ internal static class MessageReader
         SearchQuery search,
         int most)
     {
-        // Each search returns its newest results, so the newest of both together are among them.
-        List<Message> messages =
-        [
-            .. Search(connection, SearchSql, server, reader, search, most + 1)
-                .Concat(Search(connection, SearchTitlesSql, server, reader, search, most + 1))
-                .DistinctBy(message => message.MessageId)
-                .OrderByDescending(message => message.MessageId)
-                .Take(most + 1),
-        ];
+        List<Message> messages = search.Words is null
+            ? Search(connection, ChooseBrowsing(search), server, reader, search, most + 1)
+            : Search(connection, SearchSql, server, reader, search, most + 1);
+        if (search is { Words: not null, HasFile: false })
+        {
+            // Each search returns its newest results, so the newest of both together are among them.
+            messages =
+            [
+                .. messages.Concat(Search(connection, SearchTitlesSql, server, reader, search, most + 1))
+                    .DistinctBy(message => message.MessageId)
+                    .OrderByDescending(message => message.MessageId)
+                    .Take(most + 1),
+            ];
+        }
+
         MessagePage page = CreatePage(connection, server, reader, messages, most);
         page.Threads.AddRange(page.Messages
             .Select(message => message.ThreadId)
@@ -226,6 +261,16 @@ internal static class MessageReader
             .Select(thread => ThreadStore.Describe(connection, server, (long)thread))
             .OfType<Protocol.Messages.Thread>());
         return page;
+    }
+
+    private static string ChooseBrowsing(SearchQuery search)
+    {
+        return search switch
+        {
+            { HasFile: true } => BrowseFilesSql,
+            { Author: not 0 } => BrowseAuthorSql,
+            _ => BrowseSql,
+        };
     }
 
     private static List<Message> Search(
@@ -240,6 +285,7 @@ internal static class MessageReader
             sql,
             row => Read(row, withOwnMarks: true),
             ("$query", search.Words),
+            ("$first", search.First),
             ("$limit", search.Before),
             ("$server", server.Value),
             ("$account", reader.Value),
@@ -286,6 +332,11 @@ internal static class MessageReader
         {
             message.Item.Item = item;
         }
+
+        if (message.Forwarded is not null)
+        {
+            ForwardStore.Fill(connection, server, message);
+        }
     }
 
     private static Message Read(SqliteRow row, bool withOwnMarks)
@@ -328,9 +379,17 @@ internal static class MessageReader
             message.Item = new MessageItem { ItemId = (ulong)item };
         }
 
+        if (row.GetInt64(17) is not 0 and long forwardedAt)
+        {
+            message.Forwarded = new Forwarded { SentAtMs = (ulong)forwardedAt };
+        }
+
         if (withOwnMarks)
         {
-            message.OwnMarks = ReactionStore.DescribeOwn(message.MessageId, row.GetStringOrNull(14));
+            message.OwnMarks = ReactionStore.DescribeOwn(
+                message.MessageId,
+                row.GetStringOrNull(14),
+                row.GetBoolean(18));
         }
 
         return message;

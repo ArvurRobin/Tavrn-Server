@@ -52,7 +52,8 @@ internal static class AccountStore
     private const string ReadUsernameSql = "SELECT username FROM accounts WHERE account_id = $id";
 
     private const string FindIdentitySql = """
-        SELECT account_id, username, is_node_admin, hides_online_status FROM accounts
+        SELECT account_id, username, is_node_admin, hides_online_status, about, COALESCE(picture_id, 0)
+        FROM accounts LEFT JOIN profile_pictures USING (account_id)
         WHERE account_id = $id AND username IS NOT NULL
         """;
 
@@ -208,7 +209,9 @@ internal static class AccountStore
             new AccountId(row.GetInt64(0)),
             row.GetString(1),
             row.GetBoolean(2),
-            row.GetBoolean(3));
+            row.GetBoolean(3),
+            row.GetString(4),
+            row.GetInt64(5));
     }
 
     private static WaitingAccount ReadWaiting(SqliteRow row)

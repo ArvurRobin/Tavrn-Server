@@ -28,6 +28,8 @@ internal static class MemberStore
     private const string RemoveSql = """
         DELETE FROM server_invites WHERE server_number = $server AND created_by = $account;
         DELETE FROM channel_levels WHERE server_number = $server AND target_kind = 3 AND target_id = $account;
+        DELETE FROM category_levels WHERE server_number = $server AND target_kind = 3 AND target_id = $account;
+        DELETE FROM uploads WHERE server_number = $server AND account_id = $account;
         DELETE FROM server_members WHERE server_number = $server AND account_id = $account;
         """;
 
@@ -47,7 +49,9 @@ internal static class MemberStore
         SELECT members.account_id, accounts.username, members.role_id, COALESCE(time_outs.ends_at, 0), (
             SELECT group_concat(group_id, ' ') FROM group_members
             WHERE group_members.server_number = members.server_number
-                AND group_members.account_id = members.account_id)
+                AND group_members.account_id = members.account_id),
+            COALESCE((SELECT picture_id FROM profile_pictures
+                WHERE profile_pictures.account_id = members.account_id), 0)
         FROM server_members AS members
         JOIN accounts ON accounts.account_id = members.account_id
         LEFT JOIN server_time_outs AS time_outs ON time_outs.server_number = members.server_number
@@ -70,6 +74,9 @@ internal static class MemberStore
         DELETE FROM server_time_outs WHERE account_id = $account;
         DELETE FROM channel_levels WHERE target_kind = 3 AND target_id = $account
             AND server_number IN (SELECT server_number FROM server_members WHERE account_id = $account);
+        DELETE FROM category_levels WHERE target_kind = 3 AND target_id = $account
+            AND server_number IN (SELECT server_number FROM server_members WHERE account_id = $account);
+        DELETE FROM uploads WHERE account_id = $account;
         DELETE FROM server_members WHERE account_id = $account;
         DELETE FROM server_creators WHERE account_id = $account;
         """;
@@ -178,6 +185,7 @@ internal static class MemberStore
             Username = row.GetString(1),
             RoleId = (ulong)row.GetInt64(2),
             TimedOutUntilMs = (ulong)row.GetInt64(3),
+            PictureId = (ulong)row.GetInt64(5),
         };
         if (row.GetStringOrNull(4) is string groups)
         {

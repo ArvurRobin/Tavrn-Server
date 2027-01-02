@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Backups;
 using Tavrn.Node.Chat;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Repositories;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Servers.Access;
@@ -98,6 +99,12 @@ internal sealed class RepeatedDeletions
                 break;
             case DeletionKind.Thumbnail:
                 ThumbnailStore.Remove(_connection, server, item);
+                break;
+            case DeletionKind.ProfilePicture:
+                ProfileStore.RemovePicture(_connection, new AccountId(deletion.Account!.Value), item);
+                break;
+            case DeletionKind.ServerIcon:
+                IconStore.Remove(_connection, server, item);
                 break;
             case DeletionKind.RefusedAccount:
                 AccountStore.RemoveWaiting(_connection, new AccountId(deletion.Account!.Value));

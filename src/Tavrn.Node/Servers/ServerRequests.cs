@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Tavrn.Hosting.Storage;
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Events;
+using Tavrn.Node.Personal;
 using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol;
 using Tavrn.Protocol.Messages;
@@ -21,6 +22,7 @@ internal sealed class ServerRequests
     private readonly ServerServices _services;
     private readonly TimeProvider _time;
     private readonly VisitorRequests _visitors;
+    private readonly PersonalRequests _personal;
 
     public ServerRequests(Database database, ServerServices services, TimeProvider time)
     {
@@ -28,6 +30,7 @@ internal sealed class ServerRequests
         _services = services;
         _time = time;
         _visitors = new VisitorRequests(database, services.Permissions, time);
+        _personal = new PersonalRequests(database, services.Permissions);
     }
 
     /// <summary>Answers a request about Servers.</summary>
@@ -37,6 +40,7 @@ internal sealed class ServerRequests
         try
         {
             return await _visitors.TryAnswerAsync(account, request, cancellationToken)
+                ?? await _personal.TryAnswerAsync(account, request, cancellationToken)
                 ?? await TryAnswerMemberAsync(account, request, cancellationToken);
         }
         catch (RefusedException refusal)
@@ -61,6 +65,27 @@ internal sealed class ServerRequests
     {
         return _database.ReadAsync(
             connection => read(CreateContext(connection, account, server, worksSuspended: false, worksDeleted: false)),
+            cancellationToken).AsTask();
+    }
+
+    /// <summary>
+    /// Changes something for a member who is not asking at the moment, after the same checks as if it were so.
+    /// </summary>
+    /// <param name="account">For whom.</param>
+    /// <param name="server">On which Server.</param>
+    /// <param name="change">Checks what the member may do, and makes the change.</param>
+    /// <param name="cancellationToken">Gives up waiting.</param>
+    /// <exception cref="RefusedException">The member may not do that, or is none. Nothing was changed.</exception>
+    public Task<T> ChangeAsync<T>(
+        AccountId account,
+        ServerId server,
+        Func<ServerContext, T> change,
+        CancellationToken cancellationToken)
+    {
+        return _database.WriteAsync(
+            FindSource(server.ToByteArray()),
+            connection => change(
+                CreateContext(connection, account, server, worksSuspended: false, worksDeleted: false)),
             cancellationToken).AsTask();
     }
 
@@ -90,7 +115,7 @@ internal sealed class ServerRequests
         if (route.IsRepeatable)
         {
             return await _database.WriteAsync(
-                FindSource(request),
+                FindSource(request.ServerId.Span),
                 connection => route.Answer(CreateContext(connection, account, request, route), request),
                 cancellationToken);
         }
@@ -98,7 +123,7 @@ internal sealed class ServerRequests
         ServerContext.Require(ActionId.TryRead(request.ActionId, out ActionId? action), ErrorCode.InvalidRequest);
         CountMessage(account, request.ContentCase);
         return await _database.WriteAsync(
-            FindSource(request),
+            FindSource(request.ServerId.Span),
             connection => Change(connection, account, request, route, action!.Value),
             cancellationToken);
     }
@@ -109,7 +134,12 @@ internal sealed class ServerRequests
     /// </summary>
     private void CountMessage(AccountId account, Content content)
     {
-        if (content is not (Content.SendMessage or Content.EditMessage or Content.CreatePost))
+        bool isMessage = content is Content.SendMessage
+            or Content.EditMessage
+            or Content.CreatePost
+            or Content.ForwardMessage
+            or Content.ScheduleMessage;
+        if (!isMessage)
         {
             return;
         }
@@ -125,9 +155,8 @@ internal sealed class ServerRequests
     /// Returns a number for the Server, so that the database takes the changes of each Server in turn. A part of its
     /// random ID is enough: if two Servers ever had the same number, they would only share their turn.
     /// </summary>
-    private static long FindSource(Request request)
+    private static long FindSource(ReadOnlySpan<byte> id)
     {
-        ReadOnlySpan<byte> id = request.ServerId.Span;
         return id.Length < sizeof(long) ? 0 : BinaryPrimitives.ReadInt64LittleEndian(id);
     }
 

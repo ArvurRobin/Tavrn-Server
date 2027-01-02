@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Events;
+using Tavrn.Node.Personal;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol;
@@ -24,7 +25,12 @@ internal sealed class ServerEvents
     }
 
     /// <summary>Names what makes the message of this account different from the messages of others.</summary>
-    public object ChooseVariant(EventKind kind, AccountId account, MemberAccess? access)
+    public object ChooseVariant(
+        SqliteConnection connection,
+        EventKind kind,
+        ServerNumber server,
+        AccountId account,
+        MemberAccess? access)
     {
         if (access is null)
         {
@@ -33,6 +39,8 @@ internal sealed class ServerEvents
 
         return kind switch
         {
+            // Contains what someone wants to be notified about, which most people never change.
+            EventKind.ServerChanged when NotificationStore.HasAny(connection, server, account) => account,
             EventKind.ServerChanged => (access.IsAdmin, access.IsOwner),
             EventKind.AccessChanged when access.IsTimedOut(_time.GetUtcNow()) => account,
             EventKind.AccessChanged => (access.Profile, access.Role.Id),

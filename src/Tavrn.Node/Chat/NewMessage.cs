@@ -10,6 +10,7 @@ namespace Tavrn.Node.Chat;
 /// <param name="SentAt">In milliseconds since 1970, UTC.</param>
 /// <param name="AttachmentCount">How many files it has. They are saved after the message.</param>
 /// <param name="Item">Its sticker or GIF, or nothing.</param>
+/// <param name="ForwardedAt">When the original was sent, or nothing if this is none.</param>
 internal sealed record NewMessage(
     Place Place,
     AccountId Author,
@@ -17,4 +18,5 @@ internal sealed record NewMessage(
     long? ReplyTo,
     long SentAt,
     int AttachmentCount = 0,
-    long? Item = null);
+    long? Item = null,
+    long? ForwardedAt = null);

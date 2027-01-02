@@ -19,7 +19,10 @@ internal sealed class ChatCommands
         erase <number> [reason]      Deletes a message. Those of others need a reason.
         react <number> <emoji>, unreact <number> <emoji>, who <number> <emoji>
         pin <number>, unpin <number>, pins
+        forward <number> <channel>   Copies a message into another channel.
         find <words>                 Searches all channels of the Server.
+        find-files [words]           The same, but only messages with files.
+        find-since <days> [words]    The same, but only messages from the last days.
         poll <question> / <option> / <option>
         open-poll <question> / <option> / <option>
                                      The same, but everyone can see who has voted for what.
@@ -89,7 +92,7 @@ internal sealed class ChatCommands
         Request? request = CreateMessageRequest(words)
             ?? CreatePollRequest(words)
             ?? CreateThreadRequest(words)
-            ?? await CreatePostRequestAsync(words, stop)
+            ?? await CreateNamedRequestAsync(words, stop)
             ?? CreateOther(words);
         if (request is null)
         {
@@ -149,6 +152,19 @@ internal sealed class ChatCommands
             ["find", .. string[] text] => new Request
             {
                 SearchMessages = new SearchMessagesRequest { Words = Join(text) },
+            },
+            ["find-files", .. string[] text] => new Request
+            {
+                SearchMessages = new SearchMessagesRequest { Words = Join(text), HasFile = true },
+            },
+            ["find-since", string days, .. string[] text] => new Request
+            {
+                SearchMessages = new SearchMessagesRequest
+                {
+                    Words = Join(text),
+                    SentFromMs = (ulong)TimeProvider.System.GetUtcNow().AddDays(-(double)ParseNumber(days))
+                        .ToUnixTimeMilliseconds(),
+                },
             },
             _ => null,
         };
@@ -212,7 +228,7 @@ internal sealed class ChatCommands
         };
     }
 
-    private async Task<Request?> CreatePostRequestAsync(string[] words, CancellationToken stop)
+    private async Task<Request?> CreateNamedRequestAsync(string[] words, CancellationToken stop)
     {
         switch (words)
         {
@@ -228,6 +244,14 @@ internal sealed class ChatCommands
                     SourceMessageId = ParseNumber(number),
                 };
                 return new Request { CreatePost = from };
+
+            case ["forward", string number, string channel]:
+                var forward = new ForwardMessageRequest
+                {
+                    ChannelId = await _names.FindChannelAsync(channel, stop),
+                    SourceMessageId = ParseNumber(number),
+                };
+                return new Request { ForwardMessage = forward };
 
             case ["posts" or "new-posts", .. string[] tags]:
                 var list = new ListPostsRequest

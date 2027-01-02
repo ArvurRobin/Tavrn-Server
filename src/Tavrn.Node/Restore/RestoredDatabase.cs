@@ -24,6 +24,7 @@ internal static class RestoredDatabase
 
     private const string AddCounterSql = "INSERT INTO sqlite_sequence (name, seq) VALUES ($table, $gap)";
     private const string RemoveSessionsSql = "DELETE FROM sessions";
+    private const string HoldScheduledSql = "UPDATE scheduled_messages SET is_held = 1 WHERE error = 0";
 
     /// <summary>Brings the database up to date with what is known about the time after the backup.</summary>
     /// <param name="databaseFile">The restored file.</param>
@@ -70,6 +71,9 @@ internal static class RestoredDatabase
 
         // A device that was logged out after the backup would otherwise be logged in again.
         connection.Run(RemoveSessionsSql);
+
+        // Some may have been sent or cancelled after the backup, and nobody wants to send a message twice.
+        connection.Run(HoldScheduledSql);
 
         // Apps then load everything again, instead of continuing from a number that now means something else.
         NodeSettingsTable.Remove(connection, NodeSettingsTable.EventLogId);

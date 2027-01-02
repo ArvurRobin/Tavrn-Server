@@ -9,11 +9,14 @@ namespace Tavrn.Node.Servers;
 internal static class RoleStore
 {
     private const string AddRoleSql = """
-        INSERT INTO roles (server_number, role_id, kind, name, rank) VALUES ($server, $role, $kind, $name, $rank)
+        INSERT INTO roles (server_number, role_id, kind, name, rank, color)
+        VALUES ($server, $role, $kind, $name, $rank, $color)
         """;
 
-    private const string RenameRoleSql =
-        "UPDATE roles SET name = $name WHERE server_number = $server AND role_id = $role";
+    private const string ChangeRoleSql = """
+        UPDATE roles SET name = $name, color = $color WHERE server_number = $server AND role_id = $role
+        """;
+
     private const string SetRankSql = "UPDATE roles SET rank = $rank WHERE server_number = $server AND role_id = $role";
 
     // 1 stands for the roles that the Server has created, see RoleKind.
@@ -27,6 +30,7 @@ internal static class RoleStore
 
     private const string RemoveRoleSql = """
         DELETE FROM channel_levels WHERE server_number = $server AND target_kind = 1 AND target_id = $role;
+        DELETE FROM category_levels WHERE server_number = $server AND target_kind = 1 AND target_id = $role;
         DELETE FROM roles WHERE server_number = $server AND role_id = $role;
         """;
 
@@ -35,7 +39,7 @@ internal static class RoleStore
         """;
 
     private const string ListRolesSql = """
-        SELECT role_id, kind, name FROM roles WHERE server_number = $server ORDER BY rank DESC
+        SELECT role_id, kind, name, color FROM roles WHERE server_number = $server ORDER BY rank DESC
         """;
 
     private const string FindRoleNameSql = "SELECT name FROM roles WHERE server_number = $server AND role_id = $role";
@@ -56,6 +60,7 @@ internal static class RoleStore
 
     private const string RemoveGroupSql = """
         DELETE FROM channel_levels WHERE server_number = $server AND target_kind = 2 AND target_id = $group;
+        DELETE FROM category_levels WHERE server_number = $server AND target_kind = 2 AND target_id = $group;
         DELETE FROM groups WHERE server_number = $server AND group_id = $group;
         """;
 
@@ -80,7 +85,12 @@ internal static class RoleStore
         VALUES ($server, $group, $permission, $level)
         """;
 
-    public static void AddRole(SqliteConnection connection, ServerNumber server, RoleLayout role, string name)
+    public static void AddRole(
+        SqliteConnection connection,
+        ServerNumber server,
+        RoleLayout role,
+        string name,
+        uint color = 0)
     {
         connection.Run(
             AddRoleSql,
@@ -88,13 +98,20 @@ internal static class RoleStore
             ("$role", role.Id),
             ("$kind", (long)role.Kind),
             ("$name", name),
-            ("$rank", role.Rank));
+            ("$rank", role.Rank),
+            ("$color", color));
         SetRoleLevels(connection, server, role.Id, role.Levels);
     }
 
-    public static void RenameRole(SqliteConnection connection, ServerNumber server, long role, string name)
+    /// <summary>Gives a role another name and colour.</summary>
+    public static void ChangeRole(SqliteConnection connection, ServerNumber server, long role, string name, uint color)
     {
-        connection.Run(RenameRoleSql, ("$server", server.Value), ("$role", role), ("$name", name));
+        connection.Run(
+            ChangeRoleSql,
+            ("$server", server.Value),
+            ("$role", role),
+            ("$name", name),
+            ("$color", color));
     }
 
     /// <summary>Replaces the levels of a role.</summary>
@@ -127,7 +144,7 @@ internal static class RoleStore
         }
     }
 
-    /// <summary>Deletes a role and everything that channels allow it.</summary>
+    /// <summary>Deletes a role and everything that channels and categories allow it.</summary>
     /// <param name="connection">The connection of the change.</param>
     /// <param name="server">Which Server.</param>
     /// <param name="role">A role that the Server has created.</param>
@@ -179,7 +196,7 @@ internal static class RoleStore
         }
     }
 
-    /// <summary>Deletes a group and everything that channels allow it.</summary>
+    /// <summary>Deletes a group and everything that channels and categories allow it.</summary>
     public static void RemoveGroup(SqliteConnection connection, ServerNumber server, long group)
     {
         connection.Run(RemoveGroupSql, ("$server", server.Value), ("$group", group));
@@ -212,6 +229,7 @@ internal static class RoleStore
             RoleId = (ulong)row.GetInt64(0),
             Kind = (RoleKind)row.GetInt64(1),
             Name = row.GetString(2),
+            Color = (uint)row.GetInt64(3),
         };
     }
 

@@ -30,13 +30,13 @@ internal sealed class RequestScene
     {
         return content switch
         {
-            Content.LoadServer or Content.LeaveServer or Content.ListMembers => null,
+            Content.LoadServer or Content.LeaveServer or Content.ListMembers or Content.LoadProfile => null,
 
             // Only the Owner can do these, whatever else someone may do.
             Content.DeleteServer or Content.RestoreServer or Content.HandOverServer => null,
 
             Content.ReadSettings => (Permission.ServerSettings, PermissionLevels.ServerSettingsView),
-            Content.ChangeServer or Content.ChangeSetting =>
+            Content.ChangeServer or Content.ChangeSetting or Content.SetServerIcon =>
                 (Permission.ServerSettings, PermissionLevels.ServerSettingsChange),
             Content.ReadActionLog => (Permission.ActionLog, PermissionLevels.ActionLogView),
 
@@ -50,9 +50,9 @@ internal sealed class RequestScene
             Content.CreateChannel or Content.DeleteChannel or Content.CreateCategory or Content.DeleteCategory =>
                 (Permission.Channels, PermissionLevels.ChannelsCreate),
 
-            Content.ListChannelRules or Content.SetMemberRole or Content.SetGroupMember =>
+            Content.ListChannelRules or Content.ListCategoryRules or Content.SetMemberRole or Content.SetGroupMember =>
                 (Permission.RolesAndGroups, PermissionLevels.RolesAndGroupsAssign),
-            Content.SetChannelRule
+            Content.SetChannelRule or Content.SetCategoryRule
                 or Content.CreateRole or Content.ChangeRole or Content.DeleteRole
                 or Content.CreateGroup or Content.ChangeGroup or Content.DeleteGroup =>
                 (Permission.RolesAndGroups, PermissionLevels.RolesAndGroupsChange),
@@ -66,9 +66,12 @@ internal sealed class RequestScene
             Content.EditMessage or Content.LoadMessages or Content.SearchMessages or Content.LoadPins
                 or Content.ListReactions or Content.ListVoters or Content.ListPosts or Content.LoadPost
                 or Content.ListOnline
-                or Content.MarkRead or Content.LoadUnread or Content.Report => null,
+                or Content.MarkRead or Content.LoadUnread or Content.Report
+                or Content.SetNotifications or Content.SaveMessage
+                or Content.ListScheduledMessages or Content.CancelScheduledMessage => null,
 
-            Content.SendMessage => (Permission.Messages, PermissionLevels.MessagesSend),
+            Content.SendMessage or Content.ForwardMessage or Content.ScheduleMessage =>
+                (Permission.Messages, PermissionLevels.MessagesSend),
             Content.React => (Permission.Expressions, PermissionLevels.ExpressionsUse),
             Content.Vote => (Permission.ThreadsAndPolls, PermissionLevels.ThreadsAndPollsTakePart),
             Content.CreatePost =>
@@ -107,7 +110,9 @@ internal sealed class RequestScene
         await JoinAsync(applicant);
 
         ulong category = (await DoAsync(Category(name: "first"))).CreatedId;
-        ulong channel = (await DoAsync(Channel(name: "first"))).CreatedId;
+        Request createChannel = Channel(name: "first");
+        createChannel.CreateChannel.CategoryId = category;
+        ulong channel = (await DoAsync(createChannel)).CreatedId;
         ulong role = (await DoAsync(new Request { CreateRole = new CreateRoleRequest { Name = "first" } })).CreatedId;
         var createGroup = new Request { CreateGroup = new CreateGroupRequest { Name = "first" } };
         ulong group = (await DoAsync(createGroup)).CreatedId;
@@ -145,6 +150,8 @@ internal sealed class RequestScene
             new Request { DeleteCategory = new DeleteCategoryRequest { CategoryId = category } },
             new Request { ListChannelRules = new ListChannelRulesRequest { ChannelId = channel } },
             new Request { SetChannelRule = new SetChannelRuleRequest { ChannelId = channel, Rule = rule } },
+            new Request { ListCategoryRules = new ListCategoryRulesRequest { CategoryId = category } },
+            new Request { SetCategoryRule = new SetCategoryRuleRequest { CategoryId = category, Rule = rule } },
 
             new Request { CreateRole = new CreateRoleRequest { Name = "second" } },
             new Request { ChangeRole = new ChangeRoleRequest { RoleId = role, Name = "new", Rank = 1 } },
@@ -154,6 +161,7 @@ internal sealed class RequestScene
             new Request { DeleteGroup = new DeleteGroupRequest { GroupId = group } },
 
             new Request { ListMembers = new ListMembersRequest() },
+            new Request { LoadProfile = new LoadProfileRequest { AccountId = member } },
             new Request { SetMemberRole = new SetMemberRoleRequest { AccountId = member, RoleId = role } },
             new Request
             {
@@ -165,6 +173,7 @@ internal sealed class RequestScene
             new Request { LiftBan = new LiftBanRequest { AccountId = (ulong)banned.Value } },
             new Request { ListBans = new ListBansRequest() },
             .. await CreateChatAsync(),
+            .. await CreatePersonalAsync(),
             .. await CreateFilesAsync(prefix),
             .. await CreateForumAsync(),
         ];
@@ -207,9 +216,17 @@ internal sealed class RequestScene
             ReplyToId = inThread,
             Text = "new",
         };
+        var forward = new ForwardMessageRequest
+        {
+            ChannelId = forum,
+            ThreadId = thread,
+            SourceServerId = _server,
+            SourceMessageId = message,
+        };
         return
         [
             new Request { SendMessage = send },
+            new Request { ForwardMessage = forward },
             new Request { EditMessage = new EditMessageRequest { MessageId = own, Text = "new" } },
             new Request { DeleteMessage = new DeleteMessageRequest { MessageId = message, Reason = "x" } },
             new Request { LoadMessages = new LoadMessagesRequest { ChannelId = forum, ThreadId = thread } },
@@ -241,6 +258,34 @@ internal sealed class RequestScene
         ];
     }
 
+    /// <summary>Returns the requests about what belongs to one member alone.</summary>
+    private async Task<Request[]> CreatePersonalAsync()
+    {
+        LoadedServer server = (await DoAsync(new Request { LoadServer = new LoadServerRequest() })).LoadedServer;
+        ulong channel = server.Access.Channels.Single(one => one.Name == "general").ChannelId;
+        ulong message = await SendAsync(Member, new SendMessageRequest { ChannelId = channel, Text = "to save" });
+        long later = (_test.Accounts.Clock.Now + TimeSpan.FromDays(1)).ToUnixTimeMilliseconds();
+        var schedule = new ScheduleMessageRequest
+        {
+            Message = new SendMessageRequest { ChannelId = channel, Text = "later" },
+            SendAtMs = (ulong)later,
+        };
+        ulong scheduled = (await DoAsync(new Request { ScheduleMessage = schedule.Clone() })).CreatedId;
+        _test.Accounts.Clock.Now += TimeSpan.FromSeconds(10);
+        var mute = new NotificationSetting { Level = NotificationLevel.Nothing };
+        return
+        [
+            new Request { SetNotifications = new SetNotificationsRequest { Setting = mute } },
+            new Request { SaveMessage = new SaveMessageRequest { MessageId = message, IsSaved = true } },
+            new Request { ScheduleMessage = schedule },
+            new Request { ListScheduledMessages = new ListScheduledMessagesRequest() },
+            new Request
+            {
+                CancelScheduledMessage = new CancelScheduledMessageRequest { ScheduledId = scheduled },
+            },
+        ];
+    }
+
     /// <summary>Returns the requests about files and items.</summary>
     private async Task<Request[]> CreateFilesAsync(string prefix)
     {
@@ -265,7 +310,7 @@ internal sealed class RequestScene
         ];
     }
 
-    /// <summary>Returns the requests about forums and thumbnails.</summary>
+    /// <summary>Returns the requests about forums, thumbnails and icons.</summary>
     private async Task<Request[]> CreateForumAsync()
     {
         (ulong forum, ulong[] tags) = await _test.CreateForumAsync("questions", ["Solved"], _server);
@@ -277,6 +322,7 @@ internal sealed class RequestScene
         ulong source = await SendAsync(_owner, new SendMessageRequest { ChannelId = channel, Text = "source" });
         var second = new CreatePostRequest { ChannelId = forum, Title = "second", SourceMessageId = source };
         ulong thumbnail = await _test.AddThumbnailUploadAsync(_owner, _server);
+        ulong icon = await _test.AddIconUploadAsync(_owner, _server);
         _test.Accounts.Clock.Now += TimeSpan.FromSeconds(10);
         return
         [
@@ -291,6 +337,7 @@ internal sealed class RequestScene
             {
                 SetChannelThumbnail = new SetChannelThumbnailRequest { ChannelId = forum, UploadId = thumbnail },
             },
+            new Request { SetServerIcon = new SetServerIconRequest { UploadId = icon } },
         ];
     }
 

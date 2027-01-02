@@ -1,10 +1,9 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using Tavrn.Hosting.Storage;
 using Tavrn.Node.Accounts;
 using Tavrn.Node.Servers;
 using Tavrn.Node.Servers.Access;
 using Tavrn.Protocol;
+using Tavrn.Protocol.Formatting;
 using Tavrn.Protocol.Messages;
 
 namespace Tavrn.Node.Chat;
@@ -13,7 +12,7 @@ namespace Tavrn.Node.Chat;
 /// Finds the mentions in the text of a message, and remembers them so that unread ones can be counted. How they are
 /// written is described in message.proto.
 /// </summary>
-internal static partial class Mentions
+internal static class Mentions
 {
     // Mentioning many people one by one would be a way around the permission to mention everyone.
     private const int MostPerMessage = 20;
@@ -29,16 +28,18 @@ internal static partial class Mentions
     /// <exception cref="RefusedException">The member may not mention them, or there are too many.</exception>
     public static IReadOnlyCollection<Mention> Find(ServerContext context, long channel, string text)
     {
-        if (!text.Contains("<@", StringComparison.Ordinal))
+        List<TextPart.Mention> written = [.. FormattedText.FindMentions(text)];
+        if (written.Count == 0)
         {
             return [];
         }
 
         ServerLayout layout = context.Permissions.GetLayout(context.Connection, context.Server);
         var found = new HashSet<Mention>();
-        foreach (Match match in Pattern().Matches(text))
+        foreach (TextPart.Mention part in written)
         {
-            if (Read(match) is Mention mention && Exists(context, layout, mention) && found.Add(mention))
+            Mention mention = Read(part);
+            if (Exists(context, layout, mention) && found.Add(mention))
             {
                 context.RequireInChannel(
                     channel,
@@ -85,23 +86,16 @@ internal static partial class Mentions
         }
     }
 
-    /// <returns>Nothing if the number is too large for an ID.</returns>
-    private static Mention? Read(Match match)
+    private static Mention Read(TextPart.Mention part)
     {
-        if (match.Groups["everyone"].Success)
+        MentionKind kind = part.Target switch
         {
-            return new Mention(MentionKind.Everyone, 0);
-        }
-
-        MentionKind kind = match.Groups["kind"].Value switch
-        {
-            "role:" => MentionKind.Role,
-            "group:" => MentionKind.Group,
+            MentionTarget.Role => MentionKind.Role,
+            MentionTarget.Group => MentionKind.Group,
+            MentionTarget.Everyone => MentionKind.Everyone,
             _ => MentionKind.Account,
         };
-        return long.TryParse(match.Groups["id"].ValueSpan, CultureInfo.InvariantCulture, out long id)
-            ? new Mention(kind, id)
-            : null;
+        return new Mention(kind, (long)part.Id);
     }
 
     private static bool Exists(ServerContext context, ServerLayout layout, Mention mention)
@@ -115,7 +109,4 @@ internal static partial class Mentions
             _ => true,
         };
     }
-
-    [GeneratedRegex("<@(?:(?<everyone>everyone)|(?<kind>role:|group:)?(?<id>[0-9]{1,19}))>")]
-    private static partial Regex Pattern();
 }

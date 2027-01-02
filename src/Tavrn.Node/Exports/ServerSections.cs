@@ -9,8 +9,10 @@ namespace Tavrn.Node.Exports;
 internal static class ServerSections
 {
     private const string ServerSql = """
-        SELECT 0, 0, name AS address, display_name AS name, rules, join_mode AS joinMode, is_listed AS isListed,
-            created_at AS createdAt
+        SELECT 0, 0, name AS address, display_name AS name, description, rules,
+            join_mode AS joinMode, is_listed AS isListed,
+            created_at AS createdAt, (SELECT CAST(icon_id AS TEXT) FROM server_icons
+                WHERE server_icons.server_number = servers.server_number) AS iconId
         FROM servers WHERE server_number = $server
         """;
 
@@ -21,7 +23,7 @@ internal static class ServerSections
     private const string RolesSql = """
         SELECT 0, 0, CAST(role_id AS TEXT) AS roleId,
             -- The built-in roles have no name of their own, see RoleKind in role.proto.
-            CASE kind WHEN 2 THEN 'Admin' WHEN 3 THEN 'User' ELSE name END AS name, rank
+            CASE kind WHEN 2 THEN 'Admin' WHEN 3 THEN 'User' ELSE name END AS name, rank, color
         FROM roles WHERE server_number = $server ORDER BY rank
         """;
 
@@ -49,7 +51,8 @@ internal static class ServerSections
             name, topic, CAST(category_id AS TEXT) AS categoryId, position,
             (SELECT CAST(thumbnail_id AS TEXT) FROM channel_thumbnails
                 WHERE channel_thumbnails.server_number = channels.server_number
-                    AND channel_thumbnails.channel_id = channels.channel_id) AS thumbnailId
+                    AND channel_thumbnails.channel_id = channels.channel_id) AS thumbnailId,
+            slow_mode_seconds AS slowModeSeconds
         FROM channels WHERE server_number = $server ORDER BY position
         """;
 
@@ -66,6 +69,14 @@ internal static class ServerSections
             CASE target_kind WHEN 2 THEN CAST(target_id AS TEXT) END AS groupId,
             permission, level
         FROM channel_levels WHERE server_number = $server AND target_kind <> 3
+        """;
+
+    private const string CategoryPermissionsSql = """
+        SELECT 0, 0, CAST(category_id AS TEXT) AS categoryId,
+            CASE target_kind WHEN 1 THEN CAST(target_id AS TEXT) END AS roleId,
+            CASE target_kind WHEN 2 THEN CAST(target_id AS TEXT) END AS groupId,
+            permission, level
+        FROM category_levels WHERE server_number = $server AND target_kind <> 3
         """;
 
     // Each thread is a post of a forum. Its title goes when the messages of its author go.
@@ -96,6 +107,7 @@ internal static class ServerSections
             CAST(NULLIF(thread_id, 0) AS TEXT) AS threadId, author_id AS authorId,
             CASE WHEN deleted_at IS NULL THEN username END AS author,
             sent_at AS sentAt, edited_at AS editedAt, pinned_at AS pinnedAt, text, reply_to_id AS answersMessageId,
+            forwarded_at AS originalSentAt,
             CAST(item_id AS TEXT) AS itemId
         FROM messages JOIN accounts ON account_id = author_id
         WHERE server_number = $server AND message_id > $item AND {IsShown}
@@ -153,7 +165,11 @@ internal static class ServerSections
             UNION ALL
             SELECT server_number, thumbnail_id, CAST(thumbnail_id AS TEXT), 'thumbnail', hash, media_type
             FROM channel_thumbnails JOIN files USING (file_number)
-            WHERE server_number = $server AND thumbnail_id > $item)
+            WHERE server_number = $server AND thumbnail_id > $item
+            UNION ALL
+            SELECT server_number, icon_id, CAST(icon_id AS TEXT), 'icon', hash, media_type
+            FROM server_icons JOIN files USING (file_number)
+            WHERE server_number = $server AND icon_id > $item)
         ORDER BY id LIMIT $most
         """;
 
@@ -169,6 +185,7 @@ internal static class ServerSections
         new("channels", ChannelsSql),
         new("forumTags", ForumTagsSql),
         new("channelPermissions", ChannelPermissionsSql),
+        new("categoryPermissions", CategoryPermissionsSql),
         new("threads", ThreadsSql, IsLong: true),
         new("messages", MessagesSql, IsLong: true),
         new("attachments", AttachmentsSql, IsLong: true),

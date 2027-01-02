@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using Tavrn.Node.Accounts;
+using Tavrn.Node.Chat;
 using Tavrn.Node.Exports;
+using Tavrn.Node.Profiles;
 using Tavrn.Node.Tests.Accounts;
 using Tavrn.Node.Tests.Chat;
 using Tavrn.Node.Tests.Files;
@@ -84,6 +86,56 @@ public sealed class AccountExportTests : IAsyncLifetime
         Assert.Equal(2, export["waitingUploads"]!.AsArray().Count);
         Assert.DoesNotContain("others.txt", text, StringComparison.Ordinal);
         Assert.NotNull(owners.GetEntry($"files/{sticker}.png"));
+    }
+
+    [Fact]
+    public async Task Export_ContainsTheProfileAndThePersonalLists()
+    {
+        var files = new TestFiles(_test);
+        files.Attach();
+        var pictures = new ProfilePictures(
+            Accounts.Database,
+            Accounts.Files,
+            files.Running,
+            new MessageLimits(Accounts.Clock));
+        await pictures.SetAsync(_test.Anna, new MemoryStream(Pictures.Png()), TestEnd);
+        ulong others = await _test.SendAsync(_test.Ben, "Ben's words");
+        DateTimeOffset time = Accounts.Clock.Now.AddHours(1);
+        Request[] requests =
+        [
+            new() { ChangeAbout = new ChangeAboutRequest { About = "I like pizza." } },
+            new() { SaveMessage = new SaveMessageRequest { MessageId = others, IsSaved = true } },
+            new()
+            {
+                SetNotifications = new SetNotificationsRequest
+                {
+                    Setting = new NotificationSetting { ChannelId = _test.Channel, Level = NotificationLevel.Mentions },
+                },
+            },
+            new()
+            {
+                ScheduleMessage = new ScheduleMessageRequest
+                {
+                    Message = new SendMessageRequest { ChannelId = _test.Channel, Text = "See you" },
+                    SendAtMs = (ulong)time.ToUnixTimeMilliseconds(),
+                },
+            },
+        ];
+        foreach (Request request in requests)
+        {
+            await _test.Servers.SucceedAsync(_test.Anna, request);
+        }
+
+        (string text, JsonNode export) = await ExportAsync(_test.Anna);
+
+        Assert.Equal("I like pizza.", (string)export["account"]![0]!["about"]!);
+        Assert.Equal(others, (ulong)Assert.Single(export["savedMessages"]!.AsArray())!["messageId"]!);
+        JsonNode setting = Assert.Single(export["notifications"]!.AsArray())!;
+        Assert.Equal(("general", "Mentions"), ((string)setting["channel"]!, (string)setting["level"]!));
+        Assert.Equal("See you", (string)Assert.Single(export["scheduledMessages"]!.AsArray())!["text"]!);
+        Assert.DoesNotContain("Ben", text, StringComparison.Ordinal);
+        using var archive = new ZipArchive(await WriteAsync(_test.Anna));
+        Assert.Single(archive.Entries, entry => entry.FullName.EndsWith(".png", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -17,7 +17,17 @@ internal static class MessageActions
     /// <summary>Saves a message and tells everyone who can read the channel.</summary>
     public static Reply Send(ServerContext context, SendMessageRequest request)
     {
-        Place place = FindPlace(context, request.ChannelId, request.ThreadId);
+        Place place = FindPlaceForNew(context, request.ChannelId, request.ThreadId);
+        SlowModeRule.Require(context, place);
+        long id = Add(context, place, request);
+        SlowModeRule.Note(context, place);
+        return new Reply { CreatedId = (ulong)id };
+    }
+
+    /// <summary>Returns a channel or thread where the member can add messages. What kind of them comes later.</summary>
+    public static Place FindPlaceForNew(ServerContext context, ulong channel, ulong thread)
+    {
+        Place place = FindPlace(context, channel, thread);
 
         // Nobody would find a message there that belongs to no post.
         ServerContext.Require(place.Thread != 0 || !context.Access.IsForum(place.Channel), ErrorCode.InvalidRequest);
@@ -30,7 +40,7 @@ internal static class MessageActions
             PostActions.RequireOpen(context, place.Thread);
         }
 
-        return new Reply { CreatedId = (ulong)Add(context, place, request) };
+        return place;
     }
 
     /// <summary>Saves a message in a place that the member can read, and where this kind of message belongs.</summary>
@@ -41,6 +51,44 @@ internal static class MessageActions
     /// <returns>The number of the message.</returns>
     /// <exception cref="RefusedException">The member may not send it, or something about it is wrong.</exception>
     public static long Add(ServerContext context, Place place, SendMessageRequest request, bool canBeEmpty = false)
+    {
+        CheckedMessage content = Check(context, place, request, canBeEmpty);
+        context.CountMessage();
+        var message = new NewMessage(
+            place,
+            context.Account,
+            content.Text,
+            content.ReplyTo,
+            context.Now,
+            content.Uploads.Count,
+            content.Item);
+        long id = MessageStore.Add(context.Connection, context.Server, message);
+        Mentions.Set(context, id, place, content.Mentions, isNew: true);
+        if (content.Poll is not null)
+        {
+            PollStore.Add(context.Connection, context.Server, id, content.Poll);
+        }
+
+        for (int i = 0; i < content.Uploads.Count; i++)
+        {
+            AttachmentStore.Add(context.Connection, context.Server, id, i, content.Uploads[i].Id);
+        }
+
+        Finish(context, place, id);
+        return id;
+    }
+
+    /// <summary>Checks a message without saving it.</summary>
+    /// <param name="context">Who sends it.</param>
+    /// <param name="place">Where it goes.</param>
+    /// <param name="request">The message. The place that it names is not looked at.</param>
+    /// <param name="canBeEmpty">Whether it makes sense without any content.</param>
+    /// <exception cref="RefusedException">The member may not send it, or something about it is wrong.</exception>
+    public static CheckedMessage Check(
+        ServerContext context,
+        Place place,
+        SendMessageRequest request,
+        bool canBeEmpty = false)
     {
         context.RequireInChannel(place.Channel, Permission.Messages, PermissionLevels.MessagesSend);
         List<UploadRow> uploads = UploadActions.CheckForMessage(context, place.Channel, request.UploadIds);
@@ -53,33 +101,15 @@ internal static class MessageActions
         IReadOnlyCollection<Mention> mentions = Mentions.Find(context, place.Channel, text);
         long? replyTo = CheckReply(context, place, request.ReplyToId);
         CustomEmojis.UseAll(context, place.Channel, text);
-        context.CountMessage();
+        return new CheckedMessage(text, uploads, (long?)item?.ItemId, poll, mentions, replyTo);
+    }
 
-        long? itemId = item is null ? null : (long)item.ItemId;
-        var message = new NewMessage(
-            place,
-            context.Account,
-            text,
-            replyTo,
-            context.Now,
-            uploads.Count,
-            itemId);
-        long id = MessageStore.Add(context.Connection, context.Server, message);
-        Mentions.Set(context, id, place, mentions, isNew: true);
-        if (poll is not null)
-        {
-            PollStore.Add(context.Connection, context.Server, id, poll);
-        }
-
-        for (int i = 0; i < uploads.Count; i++)
-        {
-            AttachmentStore.Add(context.Connection, context.Server, id, i, uploads[i].Id);
-        }
-
+    /// <summary>Tells everyone about a message that was just saved.</summary>
+    public static void Finish(ServerContext context, Place place, long message)
+    {
         // Nobody has to read the own messages, and whoever answers has seen what was there before.
-        ReadMarkerStore.Set(context.Connection, context.Server, context.Account, place, id);
-        context.Announce(EventKind.MessageChanged, id);
-        return id;
+        ReadMarkerStore.Set(context.Connection, context.Server, context.Account, place, message);
+        context.Announce(EventKind.MessageChanged, message);
     }
 
     public static Reply Edit(ServerContext context, EditMessageRequest request)
@@ -87,6 +117,9 @@ internal static class MessageActions
         MessageRow message = FindReadable(context, request.MessageId);
         ServerContext.Require(message.Author == context.Account, ErrorCode.NotAllowed);
         context.RequireInChannel(message.Place.Channel, Permission.Messages, PermissionLevels.MessagesSend);
+
+        // Otherwise, it would look as if someone else had written that.
+        ServerContext.Require(message.ForwardedAt is null, ErrorCode.NotAllowed);
 
         // People have voted on the question as it was.
         ServerContext.Require(
@@ -248,7 +281,7 @@ internal static class MessageActions
         return item;
     }
 
-    private static string CheckText(ServerContext context, string entered, bool isNeeded)
+    public static string CheckText(ServerContext context, string entered, bool isNeeded)
     {
         if (!isNeeded && string.IsNullOrWhiteSpace(entered))
         {

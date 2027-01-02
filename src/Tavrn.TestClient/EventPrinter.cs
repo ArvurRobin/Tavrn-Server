@@ -101,6 +101,7 @@ internal sealed class EventPrinter : INodeListener
             Event.ContentOneofCase.ReportsChanged => $"The reports on {name} have changed.",
             Event.ContentOneofCase.ItemChanged => $"{name}: {ChatAnswers.Describe(change.ItemChanged)}",
             Event.ContentOneofCase.ItemRemoved => $"{name}: item {change.ItemRemoved.ItemId} is gone.",
+            Event.ContentOneofCase.ScheduledMessagesChanged => $"Your scheduled messages on {name} have changed.",
             _ => "Something this version does not know.",
         };
     }
@@ -108,7 +109,8 @@ internal sealed class EventPrinter : INodeListener
     private static string Describe(OwnMarks marks)
     {
         string votes = marks.Votes.Count == 0 ? "" : $" Your votes: {string.Join(", ", marks.Votes)}";
-        return $"Your reactions to #{marks.MessageId}: {string.Concat(marks.Reactions)}{votes}";
+        string saved = marks.IsSaved ? " (saved)" : "";
+        return $"Your reactions to #{marks.MessageId}: {string.Concat(marks.Reactions)}{votes}{saved}";
     }
 
     private static string Describe(PresenceChanged presence)

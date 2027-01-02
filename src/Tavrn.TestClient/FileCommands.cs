@@ -21,6 +21,10 @@ internal sealed class FileCommands
                                      For those of other Servers.
         thumbnail <channel> <path>   Gives the channel a picture. Without a path, it is removed.
         save-thumbnail <thumbnail> <path>
+        icon [path]                  Gives the Server a picture, or removes it.
+        save-icon <icon> <path>
+        picture [path]               Gives your profile a picture, or removes it.
+        save-picture <picture> <path>
         export <path> <code>         Saves everything on the Server as a ZIP file. Only for Admins.
         """;
 
@@ -91,6 +95,22 @@ internal sealed class FileCommands
             case ["save-thumbnail", string thumbnail, string path]:
                 string address = FileRules.PathOfThumbnail(GetServer(), ChatCommands.ParseNumber(thumbnail));
                 await SaveAsync(address, path, stop);
+                return true;
+
+            case ["icon", .. string[] path] when path.Length <= 1:
+                await SetIconAsync(path.FirstOrDefault(), stop);
+                return true;
+
+            case ["save-icon", string icon, string path]:
+                await SaveAsync(FileRules.PathOfIcon(GetServer(), ChatCommands.ParseNumber(icon)), path, stop);
+                return true;
+
+            case ["picture", .. string[] path] when path.Length <= 1:
+                await SetPictureAsync(path.FirstOrDefault(), stop);
+                return true;
+
+            case ["save-picture", string picture, string path]:
+                await SaveAsync(FileRules.PathOfPicture(GetServer(), ChatCommands.ParseNumber(picture)), path, stop);
                 return true;
 
             case ["add", "sticker" or "gif" or "emoji", string name, string path]:
@@ -173,6 +193,35 @@ internal sealed class FileCommands
         }
 
         ChatAnswers.Show(await AskAsync(new Request { SetChannelThumbnail = set }, stop));
+    }
+
+    private async Task SetIconAsync(string? path, CancellationToken stop)
+    {
+        var set = new SetServerIconRequest();
+        if (path is not null)
+        {
+            if (await UploadAsync(new StartUploadRequest { IsServerIcon = true }, path, stop) is not ulong upload)
+            {
+                return;
+            }
+
+            set.UploadId = upload;
+        }
+
+        ChatAnswers.Show(await AskAsync(new Request { SetServerIcon = set }, stop));
+    }
+
+    private async Task SetPictureAsync(string? path, CancellationToken stop)
+    {
+        // An empty array would become a picture without content, and not none.
+        ReadOnlyMemory<byte>? picture = null;
+        if (path is not null)
+        {
+            picture = await File.ReadAllBytesAsync(path, stop);
+        }
+
+        ErrorCode error = await NodeFiles.SetPictureAsync(_channel, _sessionKey, picture, stop);
+        Console.WriteLine(error == ErrorCode.Unspecified ? "Done." : $"Refused: {error}.");
     }
 
     /// <returns>Nothing if the Node does not take the file. The user has seen the reason then.</returns>

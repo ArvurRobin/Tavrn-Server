@@ -30,7 +30,7 @@ public sealed class NodeBackupsTests : IAsyncLifetime
         using BackupReader backup = BackupReader.TryOpen(file, [_test.Accounts.Keys.BackupKey])!;
         Assert.Equal("tavrn-node", backup.Manifest.Program);
         Assert.Equal(_test.Accounts.Keys.NodeId.Text, backup.Manifest.ProgramId);
-        Assert.Equal(19, backup.Manifest.SchemaVersion);
+        Assert.Equal(20, backup.Manifest.SchemaVersion);
         var names = new List<string>();
         while (backup.ReadNext() is var (name, _))
         {
